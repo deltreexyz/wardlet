@@ -284,17 +284,9 @@ fn run_encrypt(
             "this key opens an older keyring copy. Import the latest keyring.".into(),
         ));
     }
-    let text = std::fs::read_to_string(dir.join("config.toml")).map_err(Error::io)?;
-    let config = keyring::load_config(&text)?;
-    let version = keyring::keyring_version(&config);
-    let stamp = Some(wardlet_core::ops::FileStamp {
-        keyring_id: dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("keyring")
-            .to_owned(),
-        version,
-    });
+    let stamp = file_stamp(dir)?;
+    let version = stamp.version;
+    let stamp = Some(stamp);
     let request = EncryptRequest {
         paths: std::slice::from_ref(&path),
         recursive: false,
@@ -349,6 +341,16 @@ fn run_decrypt(
     )))
 }
 
+/// Stamp locked files with the keyring id from config, not the directory name.
+fn file_stamp(dir: &Path) -> Result<wardlet_core::ops::FileStamp, Error> {
+    let text = std::fs::read_to_string(dir.join("config.toml")).map_err(Error::io)?;
+    let config = keyring::load_config(&text)?;
+    Ok(wardlet_core::ops::FileStamp {
+        version: keyring::keyring_version(&config),
+        keyring_id: config.keyring_id,
+    })
+}
+
 fn read_keyring_summary(dir: &Path) -> Result<String, Error> {
     let text = match std::fs::read_to_string(dir.join("config.toml")) {
         Ok(text) => text,
@@ -373,4 +375,80 @@ fn apply_dark_theme(ctx: &egui::Context) {
     visuals.window_fill = egui::Color32::from_rgb(24, 26, 23);
     visuals.override_text_color = Some(egui::Color32::from_rgb(244, 241, 234));
     ctx.set_visuals(visuals);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_stamp;
+    use std::fs;
+    use wardlet_core::keyring::members::HardwareMemberParams;
+    use wardlet_core::ops::{EncryptRequest, encrypt_paths};
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let mut bytes = [0u8; 8];
+            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+            let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            let path = std::env::temp_dir().join(format!("wardlet-gui-stamp-{name}"));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn gui_stamp_uses_the_config_keyring_id_not_the_directory_name() {
+        let dir = TempDir::new();
+        let keyring = dir.0.join("not-the-keyring-id");
+        let hmac = [0x55u8; 32];
+        let params = HardwareMemberParams {
+            credential_id: vec![1, 2, 3, 4],
+            rp_id: "wardlet.com".into(),
+            salt: [0x22u8; 32],
+            public_key: vec![9, 9],
+            key_product: "YubiKey".into(),
+            label: "desk".into(),
+        };
+        let created =
+            wardlet_core::keyring::init_hardware_keyring(&keyring, "desk", &hmac, &params).unwrap();
+        let text = fs::read_to_string(keyring.join("config.toml")).unwrap();
+        let config = wardlet_core::keyring::load_config(&text).unwrap();
+        assert_ne!(
+            config.keyring_id,
+            keyring.file_name().unwrap().to_str().unwrap()
+        );
+
+        let stamp = file_stamp(&keyring).unwrap();
+        assert_eq!(stamp.keyring_id, config.keyring_id);
+        assert_eq!(stamp.version, 1);
+
+        let source = dir.0.join("note.txt");
+        fs::write(&source, b"hello").unwrap();
+        encrypt_paths(
+            &created.master,
+            &EncryptRequest {
+                paths: std::slice::from_ref(&source),
+                recursive: false,
+                output: None,
+                remove_source: false,
+                stdout: false,
+                force: false,
+                suffix: ".age",
+                stamp: Some(stamp),
+                keyring_dir: Some(&keyring),
+            },
+        )
+        .unwrap();
+        let written = wardlet_core::ops::file_stamp(&source.with_extension("txt.age"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(written.keyring_id, config.keyring_id);
+    }
 }
