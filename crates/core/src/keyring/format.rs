@@ -1,10 +1,8 @@
 //! `config.toml` types and the `format_version` gate.
 
-use std::collections::HashSet;
-use std::str::FromStr;
-
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::Error;
 
@@ -225,7 +223,7 @@ fn is_hex(text: &str) -> bool {
 /// Semantic checks beyond TOML parsing, so a tampered or truncated config is
 /// refused with the problem named instead of failing later in odd ways.
 pub fn validate_config(config: &Config) -> Result<(), Error> {
-    age::x25519::Recipient::from_str(&config.master_recipient)
+    crate::master::parse_recipient(&config.master_recipient)
         .map_err(|_| invalid("the master recipient does not parse"))?;
     let version = keyring_version(config);
     if config.format_version == FORMAT_VERSION && (version != 1 || !config.generations.is_empty()) {
@@ -247,7 +245,7 @@ pub fn validate_config(config: &Config) -> Result<(), Error> {
                 generation.epoch
             )));
         }
-        age::x25519::Recipient::from_str(&generation.recipient).map_err(|_| {
+        crate::master::parse_recipient(&generation.recipient).map_err(|_| {
             invalid(format!(
                 "the recipient for version {} does not parse",
                 generation.epoch
@@ -282,7 +280,7 @@ pub fn validate_config(config: &Config) -> Result<(), Error> {
         }
         match key.mechanism.as_str() {
             "fido2-hmac" => {
-                age::x25519::Recipient::from_str(&key.recipient).map_err(|_| {
+                crate::master::parse_recipient(&key.recipient).map_err(|_| {
                     invalid(format!(
                         "key {} has a recipient that does not parse",
                         key.id
@@ -335,7 +333,16 @@ mod tests {
     use super::{Config, load_config};
 
     fn sample_recipient() -> String {
-        age::x25519::Identity::generate().to_public().to_string()
+        crate::master::Master::generate().recipient()
+    }
+
+    #[test]
+    fn a_classical_master_recipient_is_refused() {
+        let mut config = Config::new(&sample_recipient());
+        config.master_recipient =
+            "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpz6k0h".into();
+        let err = load_config(&config.to_toml().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("does not parse"), "{err}");
     }
 
     #[test]

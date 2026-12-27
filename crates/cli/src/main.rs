@@ -9,9 +9,9 @@ use std::process::{Command as ProcessCommand, ExitCode};
 
 use clap::{Parser, Subcommand};
 use wardlet_core::Error;
+use wardlet_core::keyring::{self, MemberInfo, default_dir};
 use wardlet_core::master::Master;
 use wardlet_core::ops::{self, FileAction};
-use wardlet_core::keyring::{self, MemberInfo, default_dir};
 use zeroize::Zeroize;
 
 #[derive(Parser)]
@@ -29,6 +29,7 @@ Examples:
   wardlet dec README.md.age  Decrypt a file
   wardlet edit notes.txt.age Edit a locked file in your editor, then encrypt it again
   wardlet new notes.txt      Create a locked file in your editor
+  wardlet status             Show keyring version and post-quantum encryption
   wardlet index              List locked files this machine has recorded
   wardlet export keyring.wardlet
   wardlet import keyring.wardlet"
@@ -428,7 +429,9 @@ fn recover_interrupted_commit(dir: &Path) {
 }
 
 fn commit_visit(keyring: &std::path::Path, scratch: &std::path::Path) -> Result<(), Error> {
-    let parent = keyring.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let parent = keyring
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
     let mut bytes = [0u8; 4];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
     let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -521,8 +524,13 @@ fn add_user(dir: &std::path::Path, master: &Master) -> Result<(), Error> {
     debug::log("enrolling the new FIDO2 key");
     let mut enrolled = fido::enroll_hardware_member(&label)?;
     debug::log("writing the new key wrapper");
-    let added =
-        keyring::add_hardware_member_unlocked(dir, master, &label, &enrolled.hmac, &enrolled.params);
+    let added = keyring::add_hardware_member_unlocked(
+        dir,
+        master,
+        &label,
+        &enrolled.hmac,
+        &enrolled.params,
+    );
     enrolled.hmac.zeroize();
     let added = added?;
     println!(
@@ -1228,7 +1236,7 @@ fn status(dir: Option<PathBuf>, json: bool) -> Result<(), Error> {
     let version = keyring::keyring_version(&config);
     if json {
         println!(
-            "{{\"keyring\":\"{}\",\"format_version\":{},\"version\":{version},\"keys\":{keys},\"recovery\":{recovery}}}",
+            "{{\"keyring\":\"{}\",\"format_version\":{},\"version\":{version},\"keys\":{keys},\"recovery\":{recovery},\"encryption\":\"post-quantum\"}}",
             json_escape(&dir.display().to_string()),
             config.format_version,
         );
@@ -1238,6 +1246,7 @@ fn status(dir: Option<PathBuf>, json: bool) -> Result<(), Error> {
     println!("Keyring: {}", dir.display());
     println!("Format: {}", config.format_version);
     println!("Version: {version}");
+    println!("Encryption: post-quantum");
     println!("Keys: {keys} {noun}");
     println!(
         "Recovery code: {}",

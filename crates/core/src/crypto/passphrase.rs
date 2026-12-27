@@ -41,7 +41,7 @@ pub(crate) fn seal_recovery_with_work_factor(
     let mut recipient = age::scrypt::Recipient::new(clone_passphrase(passphrase));
     recipient.set_work_factor(log_n);
     let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-        .expect("a single scrypt recipient is valid");
+        .map_err(|err| Error::Other(err.to_string()))?;
     seal_with(encryptor, master)
 }
 

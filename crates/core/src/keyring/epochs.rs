@@ -8,12 +8,13 @@ use std::fs;
 use std::path::Path;
 
 use crate::Error;
-use crate::master::Master;
 use crate::keyring::format::{self, FORMAT_VERSION_CHAIN, Generation};
+use crate::keyring::index;
 use crate::keyring::keys;
 use crate::keyring::members::{self, FIDO2_MECHANISM, RECOVERY_MECHANISM};
 use crate::keyring::names;
 use crate::keyring::{create_private_dir, sync_dir, write_atomic};
+use crate::master::Master;
 
 /// One new master for the keyring in `dir`. Returns the recovery code to show once.
 pub fn rotate_keyring(dir: &Path, current: &Master) -> Result<String, Error> {
@@ -55,6 +56,7 @@ pub fn rotate_keyring(dir: &Path, current: &Master) -> Result<String, Error> {
     let (display, entry) = install_recovery(dir, &next)?;
     config.keys.push(entry);
     names::save(dir, &next, &book)?;
+    reseal_index(dir, current, &next)?;
 
     config.generations.push(Generation {
         epoch: previous_epoch,
@@ -119,6 +121,15 @@ fn epoch_number(config: &format::Config, recipient: &str) -> Result<u32, Error> 
         .ok_or_else(|| Error::Other("this key does not open this keyring version".into()))
 }
 
+/// Keep the local file index readable after the master changes.
+fn reseal_index(dir: &Path, current: &Master, next: &Master) -> Result<(), Error> {
+    if !dir.join(index::FILE_NAME).is_file() {
+        return Ok(());
+    }
+    let entries = index::load(dir, current)?;
+    index::save(dir, next, &entries)
+}
+
 fn park_recovery(dir: &Path, config: &mut format::Config, epoch: u32) -> Result<(), Error> {
     let old: Vec<_> = config
         .keys
@@ -159,14 +170,15 @@ mod tests {
     use std::fs;
 
     use super::{masters_covering, rotate_keyring};
-    use crate::master::Master;
-    use crate::ops::{DecryptRequest, EncryptRequest, decrypt_keyring, encrypt_paths};
     use crate::keyring::format::{self, load_config};
+    use crate::keyring::index::{self, load as load_index};
     use crate::keyring::init_hardware_keyring;
     use crate::keyring::members::{
         HardwareMemberParams, add_hardware_member_unlocked, unlock_with_hmac,
         unlock_with_recovery_code,
     };
+    use crate::master::Master;
+    use crate::ops::{DecryptRequest, EncryptRequest, decrypt_keyring, encrypt_paths};
 
     struct TempDir(std::path::PathBuf);
 
@@ -232,13 +244,19 @@ mod tests {
         encrypt_to(&first, &plain, b"early", 1);
 
         let second_hmac = [0x22u8; 32];
-        add_hardware_member_unlocked(&keyring, &first, "two", &second_hmac, &params("two")).unwrap();
+        add_hardware_member_unlocked(&keyring, &first, "two", &second_hmac, &params("two"))
+            .unwrap();
         let third_hmac = [0x23u8; 32];
         add_hardware_member_unlocked(&keyring, &first, "three", &third_hmac, &params("three"))
             .unwrap();
         let new_code = rotate_keyring(&keyring, &first).unwrap();
-        let config = load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
+        let config =
+            load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
         assert_eq!(format::keyring_version(&config), 2);
+        let epoch = fs::read(keyring.join("epochs").join("1.age")).unwrap();
+        let epoch_text = String::from_utf8_lossy(&epoch);
+        assert!(epoch_text.contains("-> mlkem768x25519 "));
+        assert!(!epoch_text.contains("-> X25519 "));
 
         let latest = unlock_with_hmac(&keyring, &hmac).unwrap();
         assert_ne!(latest.recipient(), first.recipient());
@@ -321,7 +339,8 @@ mod tests {
 
         let again = unlock_with_hmac(&keyring, &hmac).unwrap();
         rotate_keyring(&keyring, &again).unwrap();
-        let config = load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
+        let config =
+            load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
         assert_eq!(format::keyring_version(&config), 3);
         let chain = masters_covering(&keyring, unlock_with_hmac(&keyring, &hmac).unwrap()).unwrap();
         assert_eq!(chain.len(), 3);
@@ -341,6 +360,37 @@ mod tests {
     }
 
     #[test]
+    fn rotation_keeps_the_local_file_index() {
+        let dir = TempDir::new();
+        let keyring = dir.0.join("keyring");
+        let hmac = [0x41u8; 32];
+        let created = init_hardware_keyring(&keyring, "one", &hmac, &params("one")).unwrap();
+        let locked = dir.0.join("kept.txt.age");
+        fs::write(&locked, b"cipher").unwrap();
+        index::upsert(&keyring, &created.master, &locked, 1).unwrap();
+        let before = load_index(&keyring, &created.master).unwrap();
+        assert_eq!(before.len(), 1);
+
+        let copy = dir.0.join("copy");
+        crate::keyring::copy_keyring(&keyring, &copy).unwrap();
+        assert!(copy.join(index::FILE_NAME).is_file());
+        rotate_keyring(&copy, &created.master).unwrap();
+
+        let latest = unlock_with_hmac(&copy, &hmac).unwrap();
+        let after = load_index(&copy, &latest).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].path, before[0].path);
+        assert!(
+            load_index(&copy, &created.master).is_err(),
+            "the old master must not open the resealed index"
+        );
+        assert!(
+            keyring.join(index::FILE_NAME).is_file(),
+            "the original keyring keeps its index until the visit commits"
+        );
+    }
+
+    #[test]
     fn declining_the_new_recovery_code_leaves_the_original_keyring() {
         let dir = TempDir::new();
         let keyring = dir.0.join("keyring");
@@ -350,7 +400,8 @@ mod tests {
         crate::keyring::copy_keyring(&keyring, &copy).unwrap();
         let _code = rotate_keyring(&copy, &created.master).unwrap();
         fs::remove_dir_all(&copy).unwrap();
-        let config = load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
+        let config =
+            load_config(&fs::read_to_string(keyring.join("config.toml")).unwrap()).unwrap();
         assert_eq!(format::keyring_version(&config), 1);
         let opened = unlock_with_hmac(&keyring, &hmac).unwrap();
         assert_eq!(opened.recipient(), created.master.recipient());

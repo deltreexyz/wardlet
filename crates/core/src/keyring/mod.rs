@@ -19,8 +19,8 @@ pub(crate) mod names;
 
 pub use bundle::{copy_keyring, export_keyring, import_keyring};
 pub use epochs::{is_latest_master, masters_covering, rotate_keyring};
-pub use format::{Config, FORMAT_VERSION, load_config, keyring_version};
-pub use index::{IndexEntry, upsert, upsert_many, prune as prune_index, load as load_index};
+pub use format::{Config, FORMAT_VERSION, keyring_version, load_config};
+pub use index::{IndexEntry, load as load_index, prune as prune_index, upsert, upsert_many};
 pub use members::{
     DEFAULT_RP_ID, FIDO2_MECHANISM, HardwareMemberParams, MemberInfo, RECOVERY_MECHANISM,
     add_hardware_member_unlocked, commit_recovery_wrapper, has_hardware_member,
@@ -67,7 +67,8 @@ pub fn init_hardware_keyring(
     fs::create_dir_all(parent).map_err(Error::io)?;
 
     let tmp = parent.join(temporary_name(dir));
-    let (recipient, master, recovery_code) = match write_hardware_keyring(&tmp, label, hmac, params) {
+    let (recipient, master, recovery_code) = match write_hardware_keyring(&tmp, label, hmac, params)
+    {
         Ok(result) => result,
         Err(err) => {
             let _ = fs::remove_dir_all(&tmp);

@@ -1,26 +1,23 @@
-//! Wrap the master identity to an age x25519 recipient (`keys/<id>.mask`).
+//! Wrap the master identity to a hybrid post-quantum recipient (`keys/<id>.mask`).
 //!
 //! Hardware members derive the recipient from a FIDO2 hmac-secret output via
 //! HKDF-SHA256. The hmac bytes and the derived identity secret are never stored.
 
-use std::io::{Read, Write};
-use std::str::FromStr;
+use std::io::Read;
 
-use age::Encryptor;
-use age::x25519::{Identity, Recipient};
 use bech32::{Bech32, Hrp};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
 use crate::Error;
-use crate::master::Master;
+use crate::master::{self, Master};
 
-const HKDF_SALT: &[u8] = b"wardlet-hmac-secret-v1";
-const HKDF_INFO: &[u8] = b"age-x25519-identity";
-const AGE_SECRET_HRP: &str = "AGE-SECRET-KEY-";
+const HKDF_SALT: &[u8] = b"wardlet-hmac-secret-v2";
+const HKDF_INFO: &[u8] = b"age-mlkem768x25519-identity";
+const AGE_SECRET_HRP: &str = "AGE-SECRET-KEY-PQ-";
 
-/// Derive a stable age x25519 identity from 32 bytes of hmac-secret output.
+/// Derive a stable hybrid post-quantum identity from 32 bytes of hmac-secret output.
 pub fn identity_from_hmac(hmac: &[u8; 32]) -> Result<Master, Error> {
     let mut okm = [0u8; 32];
     {
@@ -43,28 +40,19 @@ pub fn recipient_from_hmac(hmac: &[u8; 32]) -> Result<String, Error> {
     Ok(identity.recipient())
 }
 
-/// Encrypt the master secret to an age x25519 recipient.
+/// Encrypt the master secret to a hybrid post-quantum recipient.
 pub fn seal_mask(master: &Master, recipient: &str) -> Result<Vec<u8>, Error> {
-    let recipient = Recipient::from_str(recipient)
-        .map_err(|_| Error::InvalidConfig("recipient does not parse".into()))?;
-    let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-        .expect("a single x25519 recipient is valid");
-    let mut output = Vec::new();
-    let mut writer = encryptor.wrap_output(&mut output).map_err(Error::io)?;
-    writer
-        .write_all(master.expose_secret().as_bytes())
-        .map_err(Error::io)?;
-    writer.finish().map_err(Error::io)?;
-    Ok(output)
+    let recipient = master::parse_recipient(recipient)?;
+    master::seal_to_recipient(&recipient, master.expose_secret().as_bytes())
 }
 
 /// Decrypt a `.mask` wrapper with the card-derived identity.
 pub fn open_mask(ciphertext: &[u8], card_identity: &Master) -> Result<Master, Error> {
-    let identity =
-        Identity::from_str(card_identity.expose_secret()).map_err(|_| Error::CorruptRecovery)?;
     let decryptor = age::Decryptor::new(ciphertext).map_err(map_open_error)?;
     let mut reader = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .decrypt(std::iter::once(
+            card_identity.identity() as &dyn age::Identity
+        ))
         .map_err(map_open_error)?;
     let mut plain = String::new();
     reader.read_to_string(&mut plain).map_err(|err| {
@@ -109,7 +97,7 @@ mod tests {
         let a = recipient_from_hmac(&hmac).unwrap();
         let b = recipient_from_hmac(&hmac).unwrap();
         assert_eq!(a, b);
-        assert!(a.starts_with("age1"));
+        assert!(a.starts_with("age1pq"));
 
         let mut other = hmac;
         other[0] ^= 0xff;
@@ -125,6 +113,9 @@ mod tests {
         let sealed = seal_mask(&master, &card.recipient()).unwrap();
         assert!(sealed.starts_with(b"age-encryption.org/v1\n"));
         assert!(!sealed.windows(15).any(|bytes| bytes == b"AGE-SECRET-KEY"));
+        let header = String::from_utf8_lossy(&sealed);
+        assert!(header.contains("-> mlkem768x25519 "));
+        assert!(!header.contains("-> X25519 "));
 
         let opened = open_mask(&sealed, &card).unwrap();
         assert_eq!(opened.recipient(), master.recipient());

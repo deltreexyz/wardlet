@@ -6,7 +6,7 @@
 
 Your key is the lock.
 
-Wardlet locks files with the security keys you already own. A locked file replaces the original in place, and nothing opens it without your key. No password, no account, no upload.
+Wardlet locks files with the security keys you already own. A locked file replaces the original in place. A hardware key or the recovery code opens it. No account, no upload.
 
 Free and open source. A command-line tool for Linux today, with a desktop app later that opens the same files.
 
@@ -61,7 +61,7 @@ Good for: SSH keys, `.env` files, tax documents, password-manager exports, scans
 - **Several keys, one lock.** Any key you add opens the files. Adding a key doesn't rewrite them.
 - **A recovery code, shown once.** The way back in if every key is lost. Wardlet keeps no copy.
 - **Nothing leaves your machine.** No account, no cloud, no upload.
-- **Open format, open source.** Files use the age format. The source is public, so you can audit the lock yourself.
+- **Open format, open source.** Files use the age format with hybrid post-quantum recipients. The source is public, so you can audit the lock yourself.
 
 ## Commands
 
@@ -69,7 +69,9 @@ Good for: SSH keys, `.env` files, tax documents, password-manager exports, scans
 
 `wardlet config` adds or removes keys, then saves the keyring once when you quit and shows a new recovery code. After a change, export the keyring and import it on every other computer. An older copy cannot open files locked after the change. The recovery code is not inside the export.
 
-`wardlet status` prints the keyring version without unlocking. Version 1 means your key settings haven't changed since setup.
+`wardlet status` prints the keyring version and that the keyring is post-quantum, without unlocking. Version 1 means your key settings haven't changed since setup.
+
+This version writes hybrid ML-KEM-768 + X25519 age recipients (`age1pq…`). Keyrings and locked files from the earlier classical X25519 scheme are not opened. There is no upgrade or re-encrypt command.
 
 An existing locked file is not overwritten unless you pass `--force`.
 
@@ -78,7 +80,7 @@ An existing locked file is not overwritten unless you pass `--force`.
 ## FAQ
 
 **How is this different from age plus a FIDO plugin?**
-Underneath, Wardlet uses the age format and FIDO2 hmac-secret — the same building blocks as plugins like `age-plugin-fido2-hmac`. The difference is the product around them: Wardlet enrolls several keys and a recovery code in one keyring, locks files in place, and lets you add a key without rewriting existing locked files. If you already live in the `age` CLI and manage recipients yourself, a plugin may be enough. Wardlet is for people who want that workflow packaged.
+Underneath, Wardlet uses the age format with hybrid post-quantum recipients, plus FIDO2 hmac-secret. The difference is the product around them: Wardlet enrolls several keys and a recovery code in one keyring, locks files in place, and lets you add a key without rewriting existing locked files. If you already live in the `age` CLI and manage recipients yourself, a plugin may be enough. Wardlet is for people who want that workflow packaged.
 
 **Where did I put that locked file?**
 `wardlet index` prints paths this machine recorded when you locked a file. It needs a key tap. Paths are host-specific; another computer keeps its own list.
@@ -96,7 +98,7 @@ No. Removing a key updates the keyring so that key cannot open files locked *aft
 Use the recovery code shown once at setup (and again after you change keys in `wardlet config`). Store it in a password manager. Wardlet keeps no copy. Lose every key and the code, and the locked files cannot be opened.
 
 **Is this an encrypted container?**
-No. There's no mounted drive or container file. Each file is locked on its own, in the standard age format, and stays where it is.
+No. There's no mounted drive or container file. Each file is locked on its own, in the age format with a hybrid post-quantum recipient, and stays where it is.
 
 ## Desktop app (Linux)
 

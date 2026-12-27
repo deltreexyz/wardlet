@@ -154,6 +154,7 @@ fn status_and_keys_succeed_on_a_seeded_keyring() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Version: 1"), "{stdout}");
+    assert!(stdout.contains("Encryption: post-quantum"), "{stdout}");
     assert!(stdout.contains("Health: ok"), "{stdout}");
 
     let output = wardlet(&["--dir", &keyring_arg, "keys"]);
@@ -199,6 +200,110 @@ fn export_import_round_trip_through_the_binary() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("1 key."), "{stdout}");
+}
+
+#[test]
+fn edit_accepts_a_file_stamped_with_the_config_keyring_id() {
+    let dir = TempDir::new("edit-stamp");
+    let keyring = dir.0.join("custom-dir-name");
+    seed_keyring(&keyring);
+    let text = std::fs::read_to_string(keyring.join("config.toml")).unwrap();
+    let config = wardlet_core::keyring::load_config(&text).unwrap();
+    assert_ne!(config.keyring_id, "custom-dir-name");
+
+    let hmac = [0x55u8; 32];
+    let master = wardlet_core::keyring::unlock_with_hmac(&keyring, &hmac).unwrap();
+    let source = dir.0.join("note.txt");
+    std::fs::write(&source, b"hello").unwrap();
+    wardlet_core::ops::encrypt_paths(
+        &master,
+        &wardlet_core::ops::EncryptRequest {
+            paths: std::slice::from_ref(&source),
+            recursive: false,
+            output: None,
+            remove_source: false,
+            stdout: false,
+            force: false,
+            suffix: ".age",
+            stamp: Some(wardlet_core::ops::FileStamp {
+                keyring_id: config.keyring_id.clone(),
+                version: 1,
+            }),
+            keyring_dir: Some(&keyring),
+        },
+    )
+    .unwrap();
+    std::fs::remove_file(&source).unwrap();
+
+    let locked = source.with_extension("txt.age");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "edit",
+        locked.to_str().unwrap(),
+    ]);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !combined.contains("belongs to a different keyring"),
+        "{combined}"
+    );
+    assert!(
+        !combined.contains("was not encrypted with a Wardlet keyring"),
+        "{combined}"
+    );
+    assert!(!combined.contains("is already here"), "{combined}");
+}
+
+#[test]
+fn edit_refuses_a_file_stamped_with_the_directory_name() {
+    let dir = TempDir::new("edit-dirname");
+    let keyring = dir.0.join("custom-dir-name");
+    seed_keyring(&keyring);
+    let hmac = [0x55u8; 32];
+    let master = wardlet_core::keyring::unlock_with_hmac(&keyring, &hmac).unwrap();
+    let source = dir.0.join("note.txt");
+    std::fs::write(&source, b"hello").unwrap();
+    wardlet_core::ops::encrypt_paths(
+        &master,
+        &wardlet_core::ops::EncryptRequest {
+            paths: std::slice::from_ref(&source),
+            recursive: false,
+            output: None,
+            remove_source: false,
+            stdout: false,
+            force: false,
+            suffix: ".age",
+            stamp: Some(wardlet_core::ops::FileStamp {
+                keyring_id: "custom-dir-name".into(),
+                version: 1,
+            }),
+            keyring_dir: Some(&keyring),
+        },
+    )
+    .unwrap();
+    std::fs::remove_file(&source).unwrap();
+
+    let locked = source.with_extension("txt.age");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "edit",
+        locked.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("belongs to a different keyring"),
+        "{combined}"
+    );
 }
 
 #[test]

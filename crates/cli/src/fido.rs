@@ -9,8 +9,8 @@ use ctap_fido2::device;
 use ctap_fido2::pin::{self, PinSession};
 use rand::RngCore;
 use wardlet_core::Error;
-use wardlet_core::master::Master;
 use wardlet_core::keyring::{self, DEFAULT_RP_ID, HardwareMemberParams};
+use wardlet_core::master::Master;
 use zeroize::Zeroize;
 
 use crate::debug;
