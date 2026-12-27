@@ -5,18 +5,14 @@
 //! Those words live in `names.age`, which opens only after the master is unwrapped.
 
 use std::fs;
-use std::io::{Read, Write};
 use std::path::Path;
-use std::str::FromStr;
 
-use age::x25519::{Identity, Recipient};
-use age::{Decryptor, Encryptor};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::master::Master;
 use crate::keyring::format::{self, Config};
 use crate::keyring::{sync_dir, write_atomic};
+use crate::master::Master;
 
 const FILE_NAME: &str = "names.age";
 
@@ -108,26 +104,15 @@ fn save_config(dir: &Path, config: &Config) -> Result<(), Error> {
 }
 
 fn encrypt(master: &Master, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
-    let recipient = Recipient::from_str(&master.recipient())
-        .map_err(|_| Error::InvalidConfig("master recipient does not parse".into()))?;
-    let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-        .expect("a single recipient is valid");
-    let mut output = Vec::new();
-    let mut writer = encryptor.wrap_output(&mut output).map_err(Error::io)?;
-    writer.write_all(plaintext).map_err(Error::io)?;
-    writer.finish().map_err(Error::io)?;
-    Ok(output)
+    master.seal_bytes(plaintext)
 }
 
 fn decrypt(master: &Master, ciphertext: &[u8]) -> Result<String, Error> {
-    let identity =
-        Identity::from_str(master.expose_secret()).map_err(|_| Error::CorruptRecovery)?;
-    let decryptor = Decryptor::new(ciphertext)
-        .map_err(|_| Error::InvalidConfig("the sealed labels are not an age file".into()))?;
-    let mut reader = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|_| Error::WrongPassphrase)?;
-    let mut plain = String::new();
-    reader.read_to_string(&mut plain).map_err(Error::io)?;
-    Ok(plain)
+    let plain = master.open_bytes(ciphertext).map_err(|err| match err {
+        Error::CorruptRecovery => {
+            Error::InvalidConfig("the sealed labels are not an age file".into())
+        }
+        _ => Error::WrongPassphrase,
+    })?;
+    String::from_utf8(plain).map_err(|_| Error::WrongPassphrase)
 }

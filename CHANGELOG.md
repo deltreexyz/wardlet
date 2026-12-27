@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Format break: this version writes only hybrid post-quantum age recipients.
+Classical X25519 keyrings and locked files from earlier builds are not opened.
+There is no migration command.
+
+- Master identities, hardware-key wrappers, epoch links, locked files,
+  `index.age`, and `names.age` use age 0.13 hybrid ML-KEM-768 + X25519
+  recipients (`age1pq…`). Recovery codes still wrap the master with scrypt.
+- `wardlet status` reports that the keyring is post-quantum.
+- `wardlet config` keeps the local file index and reseals it to the new master.
+- The GUI stamps locked files with `config.keyring_id`, so `wardlet edit`
+  accepts them.
+
 ## 0.2.0
 
 First public release.

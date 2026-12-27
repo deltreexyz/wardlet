@@ -9,8 +9,8 @@ description.workspace = true
 repository.workspace = true
 
 [dependencies]
-age = "0.12"
-age-core = "0.12"
+age = { version = "0.13", default-features = false }
+age-core = "0.13"
 bech32 = "0.11"
 hkdf = "0.12"
 libc = "0.2.189"

@@ -11,9 +11,9 @@ use std::thread;
 use eframe::egui;
 use pin::PinBridge;
 use status_bus::StatusBus;
-use wardlet_core::ops::{DecryptRequest, EncryptRequest, decrypt_keyring, encrypt_paths};
-use wardlet_core::keyring::{self, masters_covering};
 use wardlet_core::Error;
+use wardlet_core::keyring::{self, masters_covering};
+use wardlet_core::ops::{DecryptRequest, EncryptRequest, decrypt_keyring, encrypt_paths};
 use zeroize::Zeroize;
 
 fn main() -> eframe::Result<()> {
@@ -300,10 +300,10 @@ fn run_encrypt(
     };
     wardlet_core::ops::preflight_encrypt(&request)?;
     let actions = encrypt_paths(&master, &request)?;
-    if let Some(wardlet_core::ops::FileAction::Wrote { destination, .. }) = actions.first() {
-        if let Err(err) = keyring::upsert(dir, &master, destination, version) {
-            eprintln!("wardlet-gui: warning: could not update the file index: {err}");
-        }
+    if let Some(wardlet_core::ops::FileAction::Wrote { destination, .. }) = actions.first()
+        && let Err(err) = keyring::upsert(dir, &master, destination, version)
+    {
+        eprintln!("wardlet-gui: warning: could not update the file index: {err}");
     }
     wardlet_core::ops::delete_sources(&actions)?;
     let message = match actions.first() {
@@ -364,7 +364,7 @@ fn read_keyring_summary(dir: &Path) -> Result<String, Error> {
     let version = keyring::keyring_version(&config);
     let noun = if keys == 1 { "key" } else { "keys" };
     Ok(format!(
-        "Keyring: {}\nVersion: {version}\nKeys: {keys} {noun}",
+        "Keyring: {}\nVersion: {version}\nEncryption: post-quantum\nKeys: {keys} {noun}",
         dir.display()
     ))
 }

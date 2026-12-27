@@ -2,19 +2,14 @@
 //!
 //! Host-specific: skipped on export/import. Used to find files locked months ago.
 
-use std::fs;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-
-use age::x25519::{Identity, Recipient};
-use age::{Decryptor, Encryptor};
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::Error;
-use crate::master::Master;
-use crate::keyring::{sync_dir, write_atomic};
 use crate::keyring::format;
+use crate::keyring::{sync_dir, write_atomic};
+use crate::master::Master;
 
 pub const FILE_NAME: &str = "index.age";
 
@@ -53,12 +48,7 @@ pub fn save(dir: &Path, master: &Master, entries: &[IndexEntry]) -> Result<(), E
 }
 
 /// Record or refresh a locked ciphertext path. Newest first.
-pub fn upsert(
-    dir: &Path,
-    master: &Master,
-    ciphertext: &Path,
-    version: u32,
-) -> Result<(), Error> {
+pub fn upsert(dir: &Path, master: &Master, ciphertext: &Path, version: u32) -> Result<(), Error> {
     let absolute = absolute_path(ciphertext)?;
     let mut entries = load(dir, master)?;
     entries.retain(|entry| entry.path != absolute);
@@ -118,9 +108,7 @@ fn absolute_path(path: &Path) -> Result<String, Error> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()
-            .map_err(Error::io)?
-            .join(path)
+        std::env::current_dir().map_err(Error::io)?.join(path)
     };
     absolute
         .to_str()
@@ -129,27 +117,15 @@ fn absolute_path(path: &Path) -> Result<String, Error> {
 }
 
 fn encrypt(master: &Master, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
-    let recipient = Recipient::from_str(&master.recipient())
-        .map_err(|_| Error::InvalidConfig("master recipient does not parse".into()))?;
-    let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-        .expect("a single recipient is valid");
-    let mut output = Vec::new();
-    let mut writer = encryptor.wrap_output(&mut output).map_err(Error::io)?;
-    writer.write_all(plaintext).map_err(Error::io)?;
-    writer.finish().map_err(Error::io)?;
-    Ok(output)
+    master.seal_bytes(plaintext)
 }
 
 fn decrypt(master: &Master, ciphertext: &[u8]) -> Result<String, Error> {
-    let identity = Identity::from_str(master.expose_secret())
-        .map_err(|_| Error::InvalidConfig("master recipient does not parse".into()))?;
-    let decryptor = Decryptor::new(ciphertext).map_err(Error::io)?;
-    let mut reader = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+    let plain = master
+        .open_bytes(ciphertext)
         .map_err(|_| Error::Other("the sealed file index cannot be opened".into()))?;
-    let mut plain = String::new();
-    reader.read_to_string(&mut plain).map_err(Error::io)?;
-    Ok(plain)
+    String::from_utf8(plain)
+        .map_err(|_| Error::InvalidConfig("the sealed file index is not valid".into()))
 }
 
 #[cfg(test)]

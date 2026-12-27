@@ -9,10 +9,8 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::time::SystemTime;
 
-use age::x25519::{Identity, Recipient};
 use age::{Decryptor, Encryptor};
 use age_core::format::{FileKey, Stanza};
 use sha2::{Digest, Sha256};
@@ -98,10 +96,10 @@ pub fn encrypt_paths(
             actions.push(FileAction::Skipped { source: job.source });
             continue;
         }
-        if let Some(keyring) = request.keyring_dir {
-            if let Err(err) = refuse_keyring_path(&job.source, keyring) {
-                return Err(annotate_partial(&actions, err));
-            }
+        if let Some(keyring) = request.keyring_dir
+            && let Err(err) = refuse_keyring_path(&job.source, keyring)
+        {
+            return Err(annotate_partial(&actions, err));
         }
         if request.stdout {
             if let Err(err) = encrypt_to_stdout(master, &job.source, request.stamp.as_ref()) {
@@ -492,15 +490,14 @@ fn encrypt_reader(
     output: &mut impl Write,
     stamp: Option<&FileStamp>,
 ) -> Result<Vec<u8>, Error> {
-    let recipient = Recipient::from_str(&master.recipient())
-        .map_err(|_| Error::InvalidConfig("master recipient does not parse".into()))?;
+    let recipient = master.recipient_key();
     let marker = stamp.map(StampRecipient::from_stamp);
     let mut recipients: Vec<&dyn age::Recipient> = vec![&recipient];
     if let Some(marker) = &marker {
         recipients.push(marker);
     }
     let encryptor = Encryptor::with_recipients(recipients.into_iter())
-        .expect("wardlet and x25519 recipients share an empty label set");
+        .map_err(|err| Error::Other(err.to_string()))?;
     let mut writer = encryptor.wrap_output(output).map_err(Error::io)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -534,14 +531,14 @@ fn decrypt_one(
     let partial = partial_path(destination);
     let created = std::cell::Cell::new(false);
     let write_result = (|| -> Result<(), Error> {
+        let header = read_header_prefix(source).unwrap_or_default();
+        refuse_classical_header(&header, source)?;
         for master in masters {
-            let identity = Identity::from_str(master.expose_secret())
-                .map_err(|_| Error::Other("keyring master is not an age identity".into()))?;
             let input = File::open(source).map_err(Error::io)?;
             let decryptor = Decryptor::new(input)
                 .map_err(|_| Error::Other(format!("{} is not an age file", source.display())))?;
             let mut reader =
-                match decryptor.decrypt(std::iter::once(&identity as &dyn age::Identity)) {
+                match decryptor.decrypt(std::iter::once(master.identity() as &dyn age::Identity)) {
                     Ok(reader) => reader,
                     Err(_) => continue,
                 };
@@ -559,7 +556,6 @@ fn decrypt_one(
             output.sync_all().map_err(Error::io)?;
             return Ok(());
         }
-        let header = read_header_prefix(source).unwrap_or_default();
         Err(Error::Other(stale_or_foreign(
             &header, keyring_id, version, source,
         )))
@@ -615,7 +611,10 @@ fn read_stamp(ciphertext: &[u8]) -> Option<FileStamp> {
         let mut parts = rest.split_whitespace();
         let keyring_id = parts.next()?.to_owned();
         let version = parts.next()?.parse().ok()?;
-        return Some(FileStamp { keyring_id, version });
+        return Some(FileStamp {
+            keyring_id,
+            version,
+        });
     }
     None
 }
@@ -639,24 +638,40 @@ impl age::Recipient for StampRecipient {
         &self,
         _file_key: &FileKey,
     ) -> Result<(Vec<Stanza>, HashSet<String>), age::EncryptError> {
+        let mut labels = HashSet::new();
+        labels.insert("postquantum".into());
         Ok((
             vec![Stanza {
                 tag: "wardlet-v1".into(),
                 args: vec![self.keyring_id.clone(), self.version.to_string()],
                 body: Vec::new(),
             }],
-            HashSet::new(),
+            labels,
         ))
     }
 }
 
+/// Refuse files that still carry a classical X25519 recipient stanza.
+fn refuse_classical_header(header: &[u8], path: &Path) -> Result<(), Error> {
+    for line in header.split(|byte| *byte == b'\n').take(64) {
+        if line == b"---" {
+            break;
+        }
+        if line.starts_with(b"-> X25519 ") {
+            return Err(Error::Other(format!(
+                "{} uses a classical age recipient. This Wardlet only opens post-quantum files.",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn decrypted_hash(master: &Master, input: impl Read) -> Result<Vec<u8>, Error> {
-    let identity = Identity::from_str(master.expose_secret())
-        .map_err(|_| Error::Other("keyring master is not an age identity".into()))?;
     let decryptor =
         Decryptor::new(input).map_err(|_| Error::Other("ciphertext is not an age file".into()))?;
     let mut reader = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .decrypt(std::iter::once(master.identity() as &dyn age::Identity))
         .map_err(|_| Error::Other("ciphertext does not open with this keyring".into()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -785,8 +800,8 @@ fn source_identity(path: &Path) -> Result<SourceId, Error> {
 fn open_source(path: &Path) -> Result<File, Error> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
         use std::io::ErrorKind;
+        use std::os::unix::fs::OpenOptionsExt;
         match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW)
@@ -893,11 +908,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        DecryptRequest, EncryptRequest, FileAction, decrypt_paths, encrypt_paths,
+        DecryptRequest, EncryptRequest, FileAction, FileStamp, decrypt_paths, encrypt_paths,
         preflight_decrypt, preflight_encrypt,
     };
-    use crate::master::Master;
     use crate::keyring::keys::{identity_from_hmac, seal_mask};
+    use crate::master::Master;
 
     struct TempDir(PathBuf);
 
@@ -1425,7 +1440,10 @@ mod tests {
         // Simulate a concurrent write after encrypt, before delete.
         fs::write(&source, b"first-and-more").unwrap();
         let err = super::delete_sources(&actions).unwrap_err();
-        assert!(err.to_string().contains("changed after it was locked"), "{err}");
+        assert!(
+            err.to_string().contains("changed after it was locked"),
+            "{err}"
+        );
         assert_eq!(fs::read(&source).unwrap(), b"first-and-more");
         assert!(dir.0.join("live.txt.age").is_file());
     }
@@ -1438,5 +1456,107 @@ mod tests {
         assert!(err.to_string().contains("safe file extension"), "{err}");
         let err = super::validate_output_suffix(".age/../evil").unwrap_err();
         assert!(err.to_string().contains("safe file extension"), "{err}");
+    }
+
+    fn header_text(path: &std::path::Path) -> String {
+        let bytes = fs::read(path).unwrap();
+        let header_end = bytes
+            .windows(4)
+            .position(|window| window == b"\n---")
+            .unwrap_or(bytes.len().min(4096));
+        String::from_utf8_lossy(&bytes[..header_end]).into_owned()
+    }
+
+    #[test]
+    fn locked_files_use_only_hybrid_pq_recipients() {
+        let dir = TempDir::new();
+        let source = dir.0.join("note.txt");
+        fs::write(&source, b"pq").unwrap();
+        let master = Master::generate();
+        encrypt_paths(
+            &master,
+            &EncryptRequest {
+                paths: std::slice::from_ref(&source),
+                recursive: false,
+                output: None,
+                remove_source: false,
+                stdout: false,
+                force: false,
+                suffix: ".age",
+                stamp: Some(FileStamp {
+                    keyring_id: "abc".into(),
+                    version: 1,
+                }),
+                keyring_dir: None,
+            },
+        )
+        .unwrap();
+        let header = header_text(&dir.0.join("note.txt.age"));
+        assert!(header.contains("-> mlkem768x25519 "), "{header}");
+        assert!(header.contains("-> wardlet-v1 abc 1"), "{header}");
+        assert!(!header.contains("-> X25519 "), "{header}");
+    }
+
+    #[test]
+    fn mixed_postquantum_and_empty_label_recipients_are_rejected() {
+        struct EmptyLabel;
+        impl age::Recipient for EmptyLabel {
+            fn wrap_file_key(
+                &self,
+                _file_key: &age_core::format::FileKey,
+            ) -> Result<
+                (
+                    Vec<age_core::format::Stanza>,
+                    std::collections::HashSet<String>,
+                ),
+                age::EncryptError,
+            > {
+                Ok((Vec::new(), std::collections::HashSet::new()))
+            }
+        }
+
+        let master = Master::generate();
+        let pq = master.recipient_key();
+        let result = age::Encryptor::with_recipients(
+            [
+                &pq as &dyn age::Recipient,
+                &EmptyLabel as &dyn age::Recipient,
+            ]
+            .into_iter(),
+        );
+        let Err(err) = result else {
+            panic!("mixed recipients must be rejected");
+        };
+        let message = err.to_string();
+        assert!(
+            message.to_lowercase().contains("label")
+                || message.to_lowercase().contains("incompatible")
+                || message.to_lowercase().contains("recipient"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn classical_x25519_files_are_refused() {
+        let dir = TempDir::new();
+        let cipher = dir.0.join("old.txt.age");
+        fs::write(
+            &cipher,
+            b"age-encryption.org/v1\n-> X25519 abc\nAAAA\n--- mac\n",
+        )
+        .unwrap();
+        let master = Master::generate();
+        let err = decrypt_paths(
+            &master,
+            &DecryptRequest {
+                paths: std::slice::from_ref(&cipher),
+                recursive: false,
+                output: Some(&dir.0.join("out")),
+                force: false,
+                suffix: ".age",
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("classical"), "{err}");
     }
 }

@@ -1,7 +1,7 @@
 //! Hardware members and the recovery code. Each one is a separate wrap of the master.
 //!
-//! Hardware keys use `keys/<id>.mask` (x25519 to a recipient derived from
-//! FIDO2 hmac-secret). The recovery code uses `keys/<id>.age`.
+//! Hardware keys use `keys/<id>.mask` (hybrid post-quantum wrap to a recipient
+//! derived from FIDO2 hmac-secret). The recovery code uses `keys/<id>.age`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,11 @@ use rand::RngCore;
 use crate::Error;
 use crate::crypto::passphrase;
 use crate::crypto::recovery_code;
-use crate::master::Master;
 use crate::keyring::format::{self, Config, KeyEntry};
 use crate::keyring::keys;
 use crate::keyring::names::{self, StoredName};
 use crate::keyring::{create_private_dir, sync_dir, write_atomic};
+use crate::master::Master;
 
 pub const FIDO2_MECHANISM: &str = "fido2-hmac";
 pub const RECOVERY_MECHANISM: &str = "recovery";
@@ -619,6 +619,14 @@ mod tests {
         let mask_text = String::from_utf8_lossy(&mask);
         assert!(!mask_text.contains(created.master.expose_secret()));
         assert!(!mask_text.contains(&hmac_hex));
+        assert!(mask_text.contains("-> mlkem768x25519 "));
+        assert!(!mask_text.contains("-> X25519 "));
+        assert!(config.master_recipient.starts_with("age1pq"));
+        assert!(config.keys[0].recipient.starts_with("age1pq"));
+        let names = fs::read(dir.path().join("names.age")).unwrap();
+        let names_text = String::from_utf8_lossy(&names);
+        assert!(names_text.contains("-> mlkem768x25519 "));
+        assert!(!names_text.contains("-> X25519 "));
 
         let opened = unlock_with_hmac(dir.path(), &hmac).unwrap();
         assert_eq!(opened.recipient(), created.recipient);
@@ -638,6 +646,10 @@ mod tests {
             .join(format!("{}.age", config.keys[1].id));
         let recovery_bytes = fs::read(&recovery_path).unwrap();
         assert!(!String::from_utf8_lossy(&recovery_bytes).contains(&created.recovery_code));
+        let recovery_text = String::from_utf8_lossy(&recovery_bytes);
+        assert!(recovery_text.contains("-> scrypt "));
+        assert!(!recovery_text.contains("-> X25519 "));
+        assert!(!recovery_text.contains("-> mlkem768x25519 "));
         let recovered = unlock_with_recovery_code(dir.path(), &created.recovery_code).unwrap();
         assert_eq!(recovered.recipient(), created.recipient);
         assert!(recovery_replacement_due(dir.path()).unwrap());

@@ -154,6 +154,7 @@ fn status_and_keys_succeed_on_a_seeded_keyring() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Version: 1"), "{stdout}");
+    assert!(stdout.contains("Encryption: post-quantum"), "{stdout}");
     assert!(stdout.contains("Health: ok"), "{stdout}");
 
     let output = wardlet(&["--dir", &keyring_arg, "keys"]);
@@ -254,10 +255,7 @@ fn edit_accepts_a_file_stamped_with_the_config_keyring_id() {
         !combined.contains("was not encrypted with a Wardlet keyring"),
         "{combined}"
     );
-    assert!(
-        !combined.contains("is already here"),
-        "{combined}"
-    );
+    assert!(!combined.contains("is already here"), "{combined}");
 }
 
 #[test]

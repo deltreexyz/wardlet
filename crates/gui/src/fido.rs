@@ -1,8 +1,8 @@
 //! USB/CTAP2 helpers for FIDO2 hmac-secret enrollment and unlock (GUI).
 
-use ciborium::Value;
 use crate::pin::PinBridge;
 use crate::status_bus::StatusBus;
+use ciborium::Value;
 use ctap_fido2::cbor;
 use ctap_fido2::cmd::get_assertion::HmacSecretRequest;
 use ctap_fido2::cmd::{Algorithm, Authenticator};
@@ -11,10 +11,9 @@ use ctap_fido2::device;
 use ctap_fido2::pin::{self, PinSession};
 use rand::RngCore;
 use wardlet_core::Error;
-use wardlet_core::master::Master;
 use wardlet_core::keyring::{self, DEFAULT_RP_ID, HardwareMemberParams};
+use wardlet_core::master::Master;
 use zeroize::Zeroize;
-
 
 pub struct EnrolledHmac {
     pub hmac: [u8; 32],
@@ -44,13 +43,17 @@ pub fn enroll_hardware_member(
     // before it asks for a touch, so the LED never lights. Omitting the
     // option is the default "no built-in UV" request. A client PIN, when
     // set, is sent separately and is what websites ask for.
-    status.set(format!("Touch {key_product} to create a credential for {_user_label}…"));
+    status.set(format!(
+        "Touch {key_product} to create a credential for {_user_label}…"
+    ));
     let (credential_id, public_key) =
         make_credential_without_uv(&mut auth, DEFAULT_RP_ID, &client_data_hash, pin_ref)?;
 
     rand::rngs::OsRng.fill_bytes(&mut client_data_hash);
 
-    status.set(format!("Touch {key_product} again to finish enrolling {_user_label}…"));
+    status.set(format!(
+        "Touch {key_product} again to finish enrolling {_user_label}…"
+    ));
     let req = HmacSecretRequest {
         rp_id: DEFAULT_RP_ID,
         client_data_hash: &client_data_hash,

@@ -25,7 +25,7 @@ Trezor Safe 3. Use a throwaway `--dir` for each run.
 6. The new recovery code opens everything.
 7. Declining the new recovery code in a second visit leaves the keyring
    unchanged: the code from step 2 still works and no version bump appears in
-   `wardlet --dir /tmp/check-a status`.
+   `wardlet --dir /tmp/check-a status`. Confirm it prints `Encryption: post-quantum`.
 
 ## Export and import on a second keyring directory
 

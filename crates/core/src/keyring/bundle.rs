@@ -82,7 +82,9 @@ pub fn import_keyring(file: &Path, destination: &Path) -> Result<(), Error> {
             return Err(Error::Other(format!("refusing keyring entry {relative}")));
         }
         if stored.iter().any(|(path, _)| path == relative) {
-            return Err(Error::Other(format!("keyring export lists {relative} twice")));
+            return Err(Error::Other(format!(
+                "keyring export lists {relative} twice"
+            )));
         }
         let mut length_line = String::new();
         if reader.read_line(&mut length_line).map_err(Error::io)? == 0 {
@@ -168,7 +170,12 @@ fn list_entries(dir: &Path, include_local: bool) -> Result<Vec<String>, Error> {
     Ok(found)
 }
 
-fn walk(root: &Path, dir: &Path, include_local: bool, found: &mut Vec<String>) -> Result<(), Error> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    include_local: bool,
+    found: &mut Vec<String>,
+) -> Result<(), Error> {
     let entries = fs::read_dir(dir).map_err(Error::io)?;
     for entry in entries {
         let entry = entry.map_err(Error::io)?;

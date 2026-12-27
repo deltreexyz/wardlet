@@ -6,8 +6,8 @@
 
 pub mod crypto;
 pub mod error;
+pub mod keyring;
 pub mod master;
 pub mod ops;
-pub mod keyring;
 
 pub use error::Error;
