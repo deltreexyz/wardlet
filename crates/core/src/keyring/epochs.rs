@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::Error;
 use crate::master::Master;
 use crate::keyring::format::{self, FORMAT_VERSION_CHAIN, Generation};
+use crate::keyring::index;
 use crate::keyring::keys;
 use crate::keyring::members::{self, FIDO2_MECHANISM, RECOVERY_MECHANISM};
 use crate::keyring::names;
@@ -55,6 +56,7 @@ pub fn rotate_keyring(dir: &Path, current: &Master) -> Result<String, Error> {
     let (display, entry) = install_recovery(dir, &next)?;
     config.keys.push(entry);
     names::save(dir, &next, &book)?;
+    reseal_index(dir, current, &next)?;
 
     config.generations.push(Generation {
         epoch: previous_epoch,
@@ -119,6 +121,15 @@ fn epoch_number(config: &format::Config, recipient: &str) -> Result<u32, Error> 
         .ok_or_else(|| Error::Other("this key does not open this keyring version".into()))
 }
 
+/// Keep the local file index readable after the master changes.
+fn reseal_index(dir: &Path, current: &Master, next: &Master) -> Result<(), Error> {
+    if !dir.join(index::FILE_NAME).is_file() {
+        return Ok(());
+    }
+    let entries = index::load(dir, current)?;
+    index::save(dir, next, &entries)
+}
+
 fn park_recovery(dir: &Path, config: &mut format::Config, epoch: u32) -> Result<(), Error> {
     let old: Vec<_> = config
         .keys
@@ -162,6 +173,7 @@ mod tests {
     use crate::master::Master;
     use crate::ops::{DecryptRequest, EncryptRequest, decrypt_keyring, encrypt_paths};
     use crate::keyring::format::{self, load_config};
+    use crate::keyring::index::{self, load as load_index};
     use crate::keyring::init_hardware_keyring;
     use crate::keyring::members::{
         HardwareMemberParams, add_hardware_member_unlocked, unlock_with_hmac,
@@ -338,6 +350,37 @@ mod tests {
         let latest = unlock_with_hmac(&keyring, &hmac).unwrap();
         let err = masters_covering(&keyring, latest).unwrap_err();
         assert!(err.to_string().contains("epochs/1.age"), "{err}");
+    }
+
+    #[test]
+    fn rotation_keeps_the_local_file_index() {
+        let dir = TempDir::new();
+        let keyring = dir.0.join("keyring");
+        let hmac = [0x41u8; 32];
+        let created = init_hardware_keyring(&keyring, "one", &hmac, &params("one")).unwrap();
+        let locked = dir.0.join("kept.txt.age");
+        fs::write(&locked, b"cipher").unwrap();
+        index::upsert(&keyring, &created.master, &locked, 1).unwrap();
+        let before = load_index(&keyring, &created.master).unwrap();
+        assert_eq!(before.len(), 1);
+
+        let copy = dir.0.join("copy");
+        crate::keyring::copy_keyring(&keyring, &copy).unwrap();
+        assert!(copy.join(index::FILE_NAME).is_file());
+        rotate_keyring(&copy, &created.master).unwrap();
+
+        let latest = unlock_with_hmac(&copy, &hmac).unwrap();
+        let after = load_index(&copy, &latest).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].path, before[0].path);
+        assert!(
+            load_index(&copy, &created.master).is_err(),
+            "the old master must not open the resealed index"
+        );
+        assert!(
+            keyring.join(index::FILE_NAME).is_file(),
+            "the original keyring keeps its index until the visit commits"
+        );
     }
 
     #[test]

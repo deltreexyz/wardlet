@@ -24,7 +24,7 @@ pub fn export_keyring(dir: &Path, destination: &Path) -> Result<(), Error> {
             destination.display()
         )));
     }
-    let entries = list_entries(dir)?;
+    let entries = list_entries(dir, false)?;
     if let Some(parent) = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -148,7 +148,8 @@ pub fn copy_keyring(source: &Path, destination: &Path) -> Result<(), Error> {
         )));
     }
     ensure_private_dir(destination)?;
-    for relative in list_entries(source)? {
+    // Local config visits must keep the host file index. Export still omits it.
+    for relative in list_entries(source, true)? {
         let from = source.join(&relative);
         let to = destination.join(&relative);
         if let Some(parent) = to.parent() {
@@ -160,14 +161,14 @@ pub fn copy_keyring(source: &Path, destination: &Path) -> Result<(), Error> {
     sync_dir(destination)
 }
 
-fn list_entries(dir: &Path) -> Result<Vec<String>, Error> {
+fn list_entries(dir: &Path, include_local: bool) -> Result<Vec<String>, Error> {
     let mut found = Vec::new();
-    walk(dir, dir, &mut found)?;
+    walk(dir, dir, include_local, &mut found)?;
     found.sort();
     Ok(found)
 }
 
-fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), Error> {
+fn walk(root: &Path, dir: &Path, include_local: bool, found: &mut Vec<String>) -> Result<(), Error> {
     let entries = fs::read_dir(dir).map_err(Error::io)?;
     for entry in entries {
         let entry = entry.map_err(Error::io)?;
@@ -180,7 +181,7 @@ fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), Error> {
             )));
         }
         if meta.is_dir() {
-            walk(root, &path, found)?;
+            walk(root, &path, include_local, found)?;
             continue;
         }
         if !meta.is_file() {
@@ -192,6 +193,9 @@ fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), Error> {
             .to_str()
             .ok_or_else(|| Error::Other(format!("{} has no file name", path.display())))?;
         if local_only_path(relative) {
+            if include_local {
+                found.push(relative.to_owned());
+            }
             continue;
         }
         if allowed_path(relative) {
@@ -352,6 +356,21 @@ mod tests {
         import_keyring(&file, &restored).unwrap();
         assert!(!restored.join(crate::keyring::index::FILE_NAME).exists());
         assert!(restored.join("config.toml").is_file());
+    }
+
+    #[test]
+    fn copy_keeps_the_local_file_index() {
+        let dir = TempDir::new();
+        let source = dir.0.join("keyring");
+        sample_keyring(&source);
+        fs::write(source.join(crate::keyring::index::FILE_NAME), b"sealed").unwrap();
+        let copy = dir.0.join("copy");
+        super::copy_keyring(&source, &copy).unwrap();
+        assert_eq!(
+            fs::read(copy.join(crate::keyring::index::FILE_NAME)).unwrap(),
+            b"sealed"
+        );
+        assert!(copy.join("config.toml").is_file());
     }
 
     #[test]
