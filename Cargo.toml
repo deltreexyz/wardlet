@@ -10,3 +10,10 @@ rust-version = "1.95"
 publish = false
 description = "Your key is the lock. Encrypt files with the security key you already own."
 repository = "https://github.com/deltreexyz/wardlet"
+
+# crates.io ctap-fido2 0.1.3 enables hidapi default features. On Linux that
+# selects the C hidraw backend and requires libudev + pkg-config. The vendored
+# copy is the same crate with hidapi's pure-Rust linux-native-basic-udev
+# backend. See vendor/ctap-fido2/WARDLET-PATCH.md.
+[patch.crates-io]
+ctap-fido2 = { path = "vendor/ctap-fido2" }
