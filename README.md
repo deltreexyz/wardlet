@@ -14,17 +14,29 @@ Free and open source. A command-line tool for Linux today, with a desktop app la
 
 Linux only for now. Build from source; packaged releases are next.
 
-Install Rust with [rustup](https://rustup.rs). Cargo also needs a C linker (`cc`); the [Rust book](https://doc.rust-lang.org/book/ch01-01-installation.html) notes that a C compiler supplies one. Those two pieces are the full compile prerequisite list.
+Install Rust with [rustup](https://rustup.rs), then load Cargo into the current shell:
 
 ```bash
-cargo build --release
-install -m 755 target/release/wardlet ~/.local/bin/wardlet
-# optional desktop app:
-# cargo build --release -p wardlet-gui
-# install -m 755 target/release/wardlet-gui ~/.local/bin/wardlet-gui
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
 ```
 
-`cargo install --path crates/cli` also works. Running the GUI still needs a normal desktop session (X11 libraries loaded at runtime). Talking to a FIDO2 key needs permission to open the hidraw device; see the udev rule below.
+Rust needs a C linker. If `cc` is missing, install a C compiler: `build-essential` on Debian/Ubuntu, `gcc` on Fedora, `base-devel` on Arch.
+
+From the Wardlet source directory:
+
+```bash
+cargo install --path crates/cli --locked
+wardlet --version
+```
+
+That puts `wardlet` in `~/.cargo/bin`, which rustup adds to `PATH`. Optional desktop app:
+
+```bash
+cargo install --path crates/gui --locked
+```
+
+Running the GUI still needs a normal desktop session (X11 libraries loaded at runtime). Talking to a FIDO2 key needs permission to open the hidraw device; see the udev rule below.
 
 If your security key already works for website login (FIDO2), try Wardlet next — no extra setup on most desktops.
 

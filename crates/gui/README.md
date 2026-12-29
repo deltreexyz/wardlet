@@ -10,11 +10,12 @@ and keyring logic in core.
 Compile with rustup/cargo and a C linker. Running the window still needs a
 desktop session with the usual X11 libraries.
 
+From the repository root:
+
 ```bash
 cargo run -p wardlet-gui
 # or
-cargo build --release -p wardlet-gui
-install -m 755 target/release/wardlet-gui ~/.local/bin/wardlet-gui
+cargo install --path crates/gui --locked
 ```
 
 MVP: set up a keyring, lock a file, open a locked file. Key management beyond
