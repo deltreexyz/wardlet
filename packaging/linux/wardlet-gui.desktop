@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wardlet
+Comment=Post-quantum file encryption unlocked by your FIDO2 hardware key
+Exec=wardlet-gui %f
+Icon=wardlet
+Terminal=false
+Categories=Utility;Security;
+MimeType=application/x-wardlet;
+StartupNotify=true

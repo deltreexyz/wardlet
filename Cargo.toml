@@ -8,7 +8,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
 publish = false
-description = "Your key is the lock. Encrypt files with the security key you already own."
+description = "Post-quantum file encryption unlocked by your FIDO2 hardware key."
 repository = "https://github.com/deltreexyz/wardlet"
 
 # crates.io ctap-fido2 0.1.3 enables hidapi default features. On Linux that

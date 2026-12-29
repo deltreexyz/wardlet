@@ -17,6 +17,19 @@ There is no migration command.
 - `wardlet config` keeps the local file index and reseals it to the new master.
 - The GUI stamps locked files with `config.keyring_id`, so `wardlet edit`
   accepts them.
+- Locked user files now end with `.wardlet` instead of `.age`. `enc` writes
+  `.wardlet`, and `dec` / `edit` expect that suffix. A `.wardlet` file is still
+  a standard age-format file; plain `age` cannot open it without the Wardlet
+  keyring. Internal keyring files (`index.age`, `names.age`, `keys/*.age`,
+  `epochs/*.age`, `recovery.age`) keep the `.age` suffix.
+- `wardlet`, `wardlet --help`, and the GUI intro name the hybrid post-quantum
+  encryption (ML-KEM-768 + X25519).
+- Encrypt, decrypt, and other unlock commands say what they are doing before
+  asking for a FIDO2 key.
+- The default keyring directory is `$XDG_CONFIG_HOME/wardlet` (or
+  `~/.config/wardlet`), not `~/.config/wardlet/keyring`. `--dir` still overrides
+  it. If `~/.wardlet` or the previous default is present and the new location
+  is empty, Wardlet prints a one-line move hint.
 
 ## 0.2.0
 
