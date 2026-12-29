@@ -25,7 +25,8 @@ jobs:
           # Installing Wardlet
 
           1. Put `wardlet` somewhere on your PATH, for example:
-             `install -m 755 wardlet ~/.local/bin/wardlet`
+             `mkdir -p ~/.local/bin && install -m 755 wardlet ~/.local/bin/wardlet`
+             (`~/.local/bin` must be on `PATH`.)
           2. Give your user access to FIDO2 keys (hidraw):
              `sudo install -m 644 99-wardlet-fido2.rules /etc/udev/rules.d/`
              then `sudo udevadm control --reload-rules` and re-plug your key.
