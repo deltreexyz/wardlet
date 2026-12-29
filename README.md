@@ -10,7 +10,7 @@ Post-quantum file encryption unlocked by your FIDO2 hardware key.
 
 Wardlet locks files with the security keys you already own. Files are encrypted with hybrid post-quantum encryption (ML-KEM-768 + X25519) so they stay safe even against future quantum computers. A locked file replaces the original in place. A hardware key or the recovery code opens it. No account, no upload.
 
-A `.wardlet` file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open. The keyring itself lives in `$XDG_CONFIG_HOME/wardlet` (or `~/.config/wardlet`), so a search for `*.wardlet` finds locked files.
+A `.wardlet` file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open. The keyring itself lives in `$XDG_CONFIG_HOME/wardlet/keyring` (or `~/.config/wardlet/keyring`). A keyring export is a separate file ending in `.wardlet-keyring`, so a search for `*.wardlet` finds locked files.
 
 Free and open source. A command-line tool for Linux today, with a desktop app later that opens the same files.
 
@@ -93,7 +93,7 @@ Good for: SSH keys, `.env` files, tax documents, password-manager exports, scans
 
 Locked files end with `.wardlet`. A `.wardlet` file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open.
 
-`wardlet config` adds or removes keys, then saves the keyring once when you quit and shows a new recovery code. After a change, export the keyring and import it on every other computer. An older copy cannot open files locked after the change. The recovery code is not inside the export.
+`wardlet config` adds or removes keys, then saves the keyring once when you quit and shows a new recovery code. After a change, export the keyring (`wardlet export keyring.wardlet-keyring`) and import it on every other computer (`wardlet import keyring.wardlet-keyring`). If the export name has no extension, Wardlet appends `.wardlet-keyring`. A `.wardlet` name is refused, because that suffix is for locked files. Another suffix is allowed and prints a warning. Import reads the `WARDLET-KEYRING` marker, so a renamed export still imports. `wardlet dec` refuses a keyring export and points at `wardlet import`. An older copy cannot open files locked after the change. The recovery code is not inside the export.
 
 `wardlet status` prints the keyring version and that the keyring is post-quantum, without unlocking. Version 1 means your key settings haven't changed since setup.
 

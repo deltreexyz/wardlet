@@ -28,10 +28,19 @@ There is no migration command.
   encryption (ML-KEM-768 + X25519).
 - Encrypt, decrypt, and other unlock commands say what they are doing before
   asking for a FIDO2 key.
-- The default keyring directory is `$XDG_CONFIG_HOME/wardlet` (or
-  `~/.config/wardlet`), not `~/.config/wardlet/keyring`. `--dir` still overrides
-  it. If `~/.wardlet` or the previous default is present and the new location
-  is empty, Wardlet prints a one-line move hint.
+- The default keyring directory stays `$XDG_CONFIG_HOME/wardlet/keyring` (or
+  `~/.config/wardlet/keyring` on Linux). macOS uses
+  `~/Library/Application Support/wardlet/keyring`; Windows uses
+  `%APPDATA%\wardlet\keyring`. `--dir` still overrides it. The earlier
+  unreleased move to `<config>/wardlet` was a mistake and is reverted. If a
+  keyring is still sitting directly in `<config>/wardlet` (from that build) or
+  in `~/.wardlet`, and the default `…/wardlet/keyring` is empty, Wardlet prints
+  a one-line hint to move it into `…/wardlet/keyring`.
+- Keyring exports use `.wardlet-keyring`, so they are not mixed with `.wardlet`
+  locked files. `wardlet export` appends that suffix when the name has none,
+  refuses a `.wardlet` name, and warns on any other suffix. `wardlet import`
+  still identifies an export by the `WARDLET-KEYRING` marker. `wardlet dec`
+  refuses a keyring export before unlock and points at `wardlet import`.
 
 ## 0.2.0
 

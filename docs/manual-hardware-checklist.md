@@ -3,8 +3,8 @@
 The FIDO2 layer has no mock authenticator, so these steps are a release gate.
 Run them on real hardware before tagging a release: a YubiKey 5 and a
 Trezor Safe 3. Use a throwaway `--dir` for each run. The default keyring
-directory is `$XDG_CONFIG_HOME/wardlet`, or `~/.config/wardlet` when that
-variable is unset.
+directory is `$XDG_CONFIG_HOME/wardlet/keyring`, or `~/.config/wardlet/keyring`
+when that variable is unset.
 
 CI can compile the Linux HID stack, but it cannot plug in a key. After the
 hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
@@ -43,8 +43,8 @@ hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
 
 ## Export and import on a second keyring directory
 
-1. `wardlet --dir /tmp/check-a export /tmp/check.wardlet`
-2. `wardlet --dir /tmp/check-b import /tmp/check.wardlet`
+1. `wardlet --dir /tmp/check-a export /tmp/check.wardlet-keyring`
+2. `wardlet --dir /tmp/check-b import /tmp/check.wardlet-keyring`
 3. On the imported copy, `status` shows the same version, and both keys
    decrypt files encrypted by either copy.
 4. The recovery code is not inside the export: importing alone does not let

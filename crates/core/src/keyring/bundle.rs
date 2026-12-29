@@ -14,6 +14,9 @@ const MARKER: &str = "WARDLET-KEYRING";
 const CONTAINER_VERSION: u32 = 1;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// User-facing suffix for a keyring export. Locked user files stay `.wardlet`.
+pub const EXPORT_SUFFIX: &str = ".wardlet-keyring";
+
 pub fn export_keyring(dir: &Path, destination: &Path) -> Result<(), Error> {
     if !dir.join("config.toml").is_file() {
         return Err(Error::KeyringNotFound);
@@ -31,24 +34,75 @@ pub fn export_keyring(dir: &Path, destination: &Path) -> Result<(), Error> {
     {
         fs::create_dir_all(parent).map_err(Error::io)?;
     }
-    let mut file = create_private_output(destination)?;
-    writeln!(file, "{MARKER} {CONTAINER_VERSION}").map_err(Error::io)?;
-    for relative in entries {
-        let bytes = fs::read(dir.join(&relative)).map_err(Error::io)?;
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            let _ = fs::remove_file(destination);
-            return Err(Error::Other(format!("{relative} is too large to export")));
+    let partial = export_partial_path(destination);
+    let _ = fs::remove_file(&partial);
+    let write_result = (|| {
+        let mut file = create_private_output(&partial)?;
+        writeln!(file, "{MARKER} {CONTAINER_VERSION}").map_err(Error::io)?;
+        for relative in entries {
+            let bytes = fs::read(dir.join(&relative)).map_err(Error::io)?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(Error::Other(format!("{relative} is too large to export")));
+            }
+            writeln!(file, "{relative}").map_err(Error::io)?;
+            writeln!(file, "{}", bytes.len()).map_err(Error::io)?;
+            file.write_all(&bytes).map_err(Error::io)?;
         }
-        writeln!(file, "{relative}").map_err(Error::io)?;
-        writeln!(file, "{}", bytes.len()).map_err(Error::io)?;
-        file.write_all(&bytes).map_err(Error::io)?;
+        file.sync_all().map_err(Error::io)?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&partial);
+        return Err(err);
     }
-    file.sync_all().map_err(Error::io)?;
+    fs::rename(&partial, destination).map_err(|err| {
+        let _ = fs::remove_file(&partial);
+        Error::io(err)
+    })?;
     sync_dir(output_directory(destination))?;
     Ok(())
 }
 
-/// A bare file name such as `keyring.wardlet` has an empty parent. Sync `.` instead.
+/// Partial export names end with `.partial`, never `.wardlet` or `.wardlet-keyring`.
+fn export_partial_path(destination: &Path) -> std::path::PathBuf {
+    let name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("keyring-export");
+    destination.with_file_name(format!(".{name}.partial"))
+}
+
+/// True when the path uses the export suffix, or the file starts with the export marker.
+pub fn looks_like_keyring_export(path: &Path) -> bool {
+    if path_has_export_suffix(path) {
+        return true;
+    }
+    file_starts_with_export_marker(path)
+}
+
+fn path_has_export_suffix(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.to_ascii_lowercase()
+                .ends_with(&EXPORT_SUFFIX.to_ascii_lowercase())
+        })
+}
+
+fn file_starts_with_export_marker(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mut reader = BufReader::new(file);
+    let mut header = String::new();
+    if reader.read_line(&mut header).is_err() {
+        return false;
+    }
+    header.trim_end() == format!("{MARKER} {CONTAINER_VERSION}")
+        || header.trim_end().starts_with(MARKER)
+}
+
+/// A bare file name such as `keyring.wardlet-keyring` has an empty parent. Sync `.` instead.
 fn output_directory(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -299,7 +353,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 mod tests {
     use std::fs;
 
-    use super::{allowed_path, export_keyring, import_keyring, output_directory};
+    use super::{
+        EXPORT_SUFFIX, allowed_path, export_keyring, export_partial_path, import_keyring,
+        looks_like_keyring_export, output_directory,
+    };
     use crate::keyring::init_hardware_keyring;
     use crate::keyring::members::HardwareMemberParams;
 
@@ -340,7 +397,7 @@ mod tests {
         let dir = TempDir::new();
         let source = dir.0.join("keyring");
         sample_keyring(&source);
-        let file = dir.0.join("keyring.wardlet");
+        let file = dir.0.join("keyring.wardlet-keyring");
         export_keyring(&source, &file).unwrap();
         let restored = dir.0.join("restored");
         import_keyring(&file, &restored).unwrap();
@@ -357,7 +414,7 @@ mod tests {
         let source = dir.0.join("keyring");
         sample_keyring(&source);
         fs::write(source.join(crate::keyring::index::FILE_NAME), b"sealed").unwrap();
-        let file = dir.0.join("keyring.wardlet");
+        let file = dir.0.join("keyring.wardlet-keyring");
         export_keyring(&source, &file).unwrap();
         let restored = dir.0.join("restored");
         import_keyring(&file, &restored).unwrap();
@@ -385,7 +442,7 @@ mod tests {
         let dir = TempDir::new();
         let source = dir.0.join("keyring");
         sample_keyring(&source);
-        let file = dir.0.join("keyring.wardlet");
+        let file = dir.0.join("keyring.wardlet-keyring");
         export_keyring(&source, &file).unwrap();
         let err = import_keyring(&file, &source).unwrap_err();
         assert!(matches!(err, crate::Error::KeyringExists));
@@ -403,12 +460,12 @@ mod tests {
         let source = dir.0.join("keyring");
         sample_keyring(&source);
         fs::write(source.join("stray.txt"), b"what is this").unwrap();
-        let err = export_keyring(&source, &dir.0.join("out.wardlet")).unwrap_err();
+        let err = export_keyring(&source, &dir.0.join("out.wardlet-keyring")).unwrap_err();
         assert!(err.to_string().contains("stray.txt"), "{err}");
         fs::remove_file(source.join("stray.txt")).unwrap();
 
         // Export, then hand-build a bundle missing the recovery wrapper.
-        let file = dir.0.join("keyring.wardlet");
+        let file = dir.0.join("keyring.wardlet-keyring");
         export_keyring(&source, &file).unwrap();
         let restored = dir.0.join("restored");
         import_keyring(&file, &restored).unwrap();
@@ -421,7 +478,7 @@ mod tests {
             .find(|path| path.extension().is_some_and(|ext| ext == "age"))
             .unwrap();
         fs::remove_file(&recovery).unwrap();
-        let broken = dir.0.join("broken.wardlet");
+        let broken = dir.0.join("broken.wardlet-keyring");
         export_keyring(&restored, &broken).unwrap();
         let err = import_keyring(&broken, &dir.0.join("again")).unwrap_err();
         assert!(err.to_string().contains("missing keys/"), "{err}");
@@ -431,13 +488,39 @@ mod tests {
     #[test]
     fn a_bare_filename_exports_into_the_current_directory() {
         assert_eq!(
-            output_directory(std::path::Path::new("keyring.wardlet")),
+            output_directory(std::path::Path::new("keyring.wardlet-keyring")),
             std::path::Path::new(".")
         );
         assert_eq!(
-            output_directory(std::path::Path::new("out/keyring.wardlet")),
+            output_directory(std::path::Path::new("out/keyring.wardlet-keyring")),
             std::path::Path::new("out")
         );
+    }
+
+    #[test]
+    fn export_partial_names_do_not_use_the_locked_or_export_suffix() {
+        let partial = export_partial_path(std::path::Path::new("keyring.wardlet-keyring"));
+        let name = partial.file_name().unwrap().to_str().unwrap();
+        assert!(name.ends_with(".partial"), "{name}");
+        assert!(!name.ends_with(".wardlet"), "{name}");
+        assert!(!name.ends_with(EXPORT_SUFFIX), "{name}");
+        assert_eq!(name, ".keyring.wardlet-keyring.partial");
+    }
+
+    #[test]
+    fn export_marker_identifies_a_bundle_without_the_suffix() {
+        let dir = TempDir::new();
+        let source = dir.0.join("keyring");
+        sample_keyring(&source);
+        let named = dir.0.join("backup.bin");
+        export_keyring(&source, &named).unwrap();
+        assert!(looks_like_keyring_export(&named));
+        assert!(looks_like_keyring_export(
+            &dir.0.join("missing.wardlet-keyring")
+        ));
+        let locked = dir.0.join("note.txt.wardlet");
+        fs::write(&locked, b"age-encryption.org/v1\n").unwrap();
+        assert!(!looks_like_keyring_export(&locked));
     }
 
     #[test]

@@ -4,4 +4,8 @@
     <comment>Wardlet locked file</comment>
     <glob pattern="*.wardlet"/>
   </mime-type>
+  <mime-type type="application/x-wardlet-keyring">
+    <comment>Wardlet keyring export</comment>
+    <glob pattern="*.wardlet-keyring"/>
+  </mime-type>
 </mime-info>

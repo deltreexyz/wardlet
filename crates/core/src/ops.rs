@@ -366,6 +366,12 @@ fn collect_one(
         return Err(Error::Other(format!("{} is not a file", path.display())));
     }
     let name = file_name(path)?;
+    if !encrypting && crate::keyring::looks_like_keyring_export(path) {
+        return Err(Error::Other(format!(
+            "{} is a keyring export; use wardlet import",
+            path.display()
+        )));
+    }
     let name_is_ciphertext = name.ends_with(suffix);
     let name_is_legacy_age = suffix != LEGACY_USER_SUFFIX && name.ends_with(LEGACY_USER_SUFFIX);
     if encrypting && (name_is_ciphertext || name_is_legacy_age) {
@@ -1576,6 +1582,36 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains(".wardlet"), "{message}");
         assert!(message.contains(".age"), "{message}");
+    }
+
+    #[test]
+    fn decrypt_refuses_a_keyring_export_before_unlock() {
+        let dir = TempDir::new();
+        let export = dir.0.join("keyring.wardlet-keyring");
+        fs::write(&export, b"WARDLET-KEYRING 1\n").unwrap();
+        let err = preflight_decrypt(&DecryptRequest {
+            paths: std::slice::from_ref(&export),
+            recursive: false,
+            output: None,
+            force: false,
+            suffix: ".wardlet",
+        })
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("keyring export"), "{message}");
+        assert!(message.contains("wardlet import"), "{message}");
+
+        let renamed = dir.0.join("old-export.wardlet");
+        fs::write(&renamed, b"WARDLET-KEYRING 1\nconfig.toml\n").unwrap();
+        let err = preflight_decrypt(&DecryptRequest {
+            paths: std::slice::from_ref(&renamed),
+            recursive: false,
+            output: None,
+            force: false,
+            suffix: ".wardlet",
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("keyring export"), "{err}");
     }
 
     #[test]

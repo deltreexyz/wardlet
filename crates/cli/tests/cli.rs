@@ -116,6 +116,19 @@ fn help_lists_phase0_commands() {
         "help missing new example"
     );
     assert!(
+        stdout.contains("wardlet export keyring.wardlet-keyring"),
+        "help missing export example"
+    );
+    assert!(
+        stdout.contains("wardlet import keyring.wardlet-keyring"),
+        "help missing import example"
+    );
+    assert!(
+        !stdout.contains("wardlet export keyring.wardlet\n")
+            && !stdout.contains("wardlet import keyring.wardlet\n"),
+        "help still uses the locked-file suffix for keyring exports"
+    );
+    assert!(
         stdout.contains("Post-quantum file encryption unlocked by your FIDO2 hardware key"),
         "help missing post-quantum tagline"
     );
@@ -197,7 +210,7 @@ fn export_import_round_trip_through_the_binary() {
     let dir = TempDir::new("roundtrip");
     let keyring = dir.0.join("keyring");
     seed_keyring(&keyring);
-    let export = dir.0.join("keyring.wardlet");
+    let export = dir.0.join("keyring.wardlet-keyring");
     let output = wardlet(&[
         "--dir",
         keyring.to_str().unwrap(),
@@ -227,6 +240,170 @@ fn export_import_round_trip_through_the_binary() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("1 key."), "{stdout}");
+}
+
+#[test]
+fn export_appends_the_keyring_suffix_when_the_name_has_none() {
+    let dir = TempDir::new("export-suffix");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let bare = dir.0.join("backup");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "export",
+        bare.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let written = dir.0.join("backup.wardlet-keyring");
+    assert!(written.is_file(), "export should append .wardlet-keyring");
+    assert!(!bare.exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("backup.wardlet-keyring"), "{stdout}");
+}
+
+#[test]
+fn export_refuses_the_locked_file_suffix() {
+    let dir = TempDir::new("export-wardlet");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let export = dir.0.join("keyring.wardlet");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "export",
+        export.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(!export.exists());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(combined.contains(".wardlet-keyring"), "{combined}");
+    assert!(combined.contains(".wardlet"), "{combined}");
+}
+
+#[test]
+fn export_warns_on_another_suffix_and_import_uses_the_marker() {
+    let dir = TempDir::new("export-other");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let export = dir.0.join("backup.bin");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "export",
+        export.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("warning:"), "{stderr}");
+    assert!(stderr.contains(".wardlet-keyring"), "{stderr}");
+    assert!(export.is_file());
+
+    let restored = dir.0.join("restored");
+    let output = wardlet(&[
+        "--dir",
+        restored.to_str().unwrap(),
+        "import",
+        export.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn dec_refuses_a_keyring_export_before_unlock() {
+    let dir = TempDir::new("dec-export");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let export = dir.0.join("keyring.wardlet-keyring");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "export",
+        export.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "dec",
+        export.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(combined.contains("keyring export"), "{combined}");
+    assert!(combined.contains("wardlet import"), "{combined}");
+    assert!(
+        !combined.contains("Unlock your keyring"),
+        "export should fail before unlock: {combined}"
+    );
+
+    let renamed = dir.0.join("old-export.wardlet");
+    std::fs::rename(&export, &renamed).unwrap();
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "dec",
+        renamed.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(combined.contains("keyring export"), "{combined}");
+    assert!(
+        !combined.contains("Unlock your keyring"),
+        "marker should fail before unlock: {combined}"
+    );
+}
+
+#[test]
+fn default_dir_hints_when_the_keyring_is_still_in_the_parent() {
+    let dir = TempDir::new("legacy-parent");
+    let config_home = dir.0.join("config");
+    let parent = config_home.join("wardlet");
+    seed_keyring(&parent);
+    let output = Command::new(env!("CARGO_BIN_EXE_wardlet"))
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("HOME", &dir.0)
+        .args(["status"])
+        .output()
+        .expect("run wardlet");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let expected_new = parent.join("keyring");
+    assert!(stderr.contains(&parent.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains(&expected_new.display().to_string()),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Move it into"), "{stderr}");
 }
 
 #[test]
