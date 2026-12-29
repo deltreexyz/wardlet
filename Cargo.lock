@@ -4475,7 +4475,7 @@ dependencies = [
 
 [[package]]
 name = "wardlet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ciborium",
  "clap",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "wardlet-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "age",
  "age-core",
@@ -4506,7 +4506,7 @@ dependencies = [
 
 [[package]]
 name = "wardlet-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ciborium",
  "ctap-fido2",

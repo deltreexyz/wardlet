@@ -53,12 +53,41 @@ fn seed_keyring(dir: &std::path::Path) {
     wardlet_core::keyring::init_hardware_keyring(dir, "desk", &hmac, &params).unwrap();
 }
 
+fn expected_app_version() -> String {
+    option_env!("WARDLET_APP_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_string()
+}
+
+fn git_short_hash() -> Option<String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let hash = String::from_utf8(output.stdout).ok()?;
+    let hash = hash.trim().to_string();
+    if hash.is_empty() { None } else { Some(hash) }
+}
+
 #[test]
 fn version_prints_the_package_version() {
-    let output = wardlet(&["version"]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, format!("wardlet {}\n", env!("CARGO_PKG_VERSION")));
+    let expected = format!("wardlet {}\n", expected_app_version());
+    for args in [&["version"][..], &["--version"][..]] {
+        let output = wardlet(args);
+        assert!(output.status.success(), "{args:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout, expected, "{args:?}");
+        assert!(
+            stdout.starts_with(&format!("wardlet {}", env!("CARGO_PKG_VERSION"))),
+            "{stdout}"
+        );
+        if let Some(hash) = git_short_hash() {
+            assert!(stdout.contains(&hash), "{stdout}");
+        }
+    }
 }
 
 #[test]
@@ -654,4 +683,168 @@ fn new_keyring_config_uses_the_wardlet_suffix() {
         !text.contains("encryption_output_suffix = \".age\""),
         "{text}"
     );
+}
+
+fn store_legacy_age_suffix(keyring: &std::path::Path) {
+    let path = keyring.join("config.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let patched = text.replace(
+        "encryption_output_suffix = \".wardlet\"",
+        "encryption_output_suffix = \".age\"",
+    );
+    assert!(
+        patched.contains("encryption_output_suffix = \".age\""),
+        "{patched}"
+    );
+    std::fs::write(&path, patched).unwrap();
+}
+
+fn lock_and_open_with_seeded_hmac(keyring: &std::path::Path, dir: &std::path::Path) {
+    let hmac = [0x55u8; 32];
+    let master = wardlet_core::keyring::unlock_with_hmac(keyring, &hmac).unwrap();
+    let text = std::fs::read_to_string(keyring.join("config.toml")).unwrap();
+    let config = wardlet_core::keyring::load_config(&text).unwrap();
+    assert_eq!(
+        config.settings.encryption_output_suffix,
+        wardlet_core::ops::DEFAULT_SUFFIX
+    );
+
+    let source = dir.join("legacy-note.txt");
+    std::fs::write(&source, b"keep this").unwrap();
+    wardlet_core::ops::encrypt_paths(
+        &master,
+        &wardlet_core::ops::EncryptRequest {
+            paths: std::slice::from_ref(&source),
+            recursive: false,
+            output: None,
+            remove_source: false,
+            stdout: false,
+            force: false,
+            suffix: wardlet_core::ops::DEFAULT_SUFFIX,
+            stamp: Some(wardlet_core::ops::FileStamp {
+                keyring_id: config.keyring_id.clone(),
+                version: 1,
+            }),
+            keyring_dir: Some(keyring),
+        },
+    )
+    .unwrap();
+    let locked = dir.join("legacy-note.txt.wardlet");
+    assert!(locked.is_file(), "enc should write .wardlet");
+    assert!(
+        !dir.join("legacy-note.txt.age").exists(),
+        "enc must not write .age"
+    );
+
+    let output = dir.join("opened");
+    wardlet_core::ops::decrypt_paths(
+        &master,
+        &wardlet_core::ops::DecryptRequest {
+            paths: std::slice::from_ref(&locked),
+            recursive: false,
+            output: Some(&output),
+            force: false,
+            suffix: wardlet_core::ops::DEFAULT_SUFFIX,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(output.join("legacy-note.txt")).unwrap(),
+        b"keep this"
+    );
+}
+
+#[test]
+fn legacy_age_config_enc_writes_wardlet_and_dec_round_trips() {
+    let dir = TempDir::new("legacy-suffix");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    store_legacy_age_suffix(&keyring);
+
+    let plain = dir.0.join("plain.txt");
+    std::fs::write(&plain, b"secret").unwrap();
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "enc",
+        plain.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(plain.is_file(), "original must stay when unlock fails");
+    assert!(
+        !dir.0.join("plain.txt.age").exists(),
+        "legacy .age config must not make enc write .age"
+    );
+
+    let legacy = dir.0.join("note.txt.age");
+    std::fs::write(&legacy, b"age-encryption.org/v1\n").unwrap();
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "dec",
+        legacy.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(combined.contains(".wardlet"), "{combined}");
+    assert!(
+        !combined.contains("Unlock your keyring"),
+        "legacy .age config must still refuse .age names before unlock: {combined}"
+    );
+
+    lock_and_open_with_seeded_hmac(&keyring, &dir.0);
+}
+
+#[test]
+fn export_import_of_a_legacy_age_suffix_still_locks_to_wardlet() {
+    let dir = TempDir::new("legacy-export");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    store_legacy_age_suffix(&keyring);
+
+    let export = dir.0.join("keyring.wardlet-keyring");
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "export",
+        export.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let restored = dir.0.join("restored");
+    let output = wardlet(&[
+        "--dir",
+        restored.to_str().unwrap(),
+        "import",
+        export.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let imported = std::fs::read_to_string(restored.join("config.toml")).unwrap();
+    assert!(
+        imported.contains("encryption_output_suffix = \".age\""),
+        "import copies the stored config until the next save: {imported}"
+    );
+    let loaded = wardlet_core::keyring::load_config(&imported).unwrap();
+    assert_eq!(
+        loaded.settings.encryption_output_suffix,
+        wardlet_core::ops::DEFAULT_SUFFIX
+    );
+
+    let output = wardlet(&["--dir", restored.to_str().unwrap(), "keys"]);
+    assert!(output.status.success());
+
+    lock_and_open_with_seeded_hmac(&restored, &dir.0);
 }

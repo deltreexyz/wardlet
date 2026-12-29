@@ -41,6 +41,8 @@ pub struct Generation {
 pub struct Settings {
     #[serde(default = "default_session_timeout")]
     pub session_timeout_secs: u64,
+    /// Kept so older `config.toml` files still parse. Locked files always use
+    /// `.wardlet`; a stored `.age` or other value is ignored.
     #[serde(default = "default_suffix")]
     pub encryption_output_suffix: String,
     #[serde(default = "default_recursion")]
@@ -196,17 +198,21 @@ impl Config {
     }
 
     pub fn to_toml(&self) -> Result<String, Error> {
-        toml::to_string(self).map_err(|err| Error::InvalidConfig(err.to_string()))
+        let mut stored = self.clone();
+        stored.settings.encryption_output_suffix = crate::ops::DEFAULT_SUFFIX.into();
+        toml::to_string(&stored).map_err(|err| Error::InvalidConfig(err.to_string()))
     }
 }
 
 pub fn load_config(text: &str) -> Result<Config, Error> {
-    let config: Config =
+    let mut config: Config =
         toml::from_str(text).map_err(|err| Error::InvalidConfig(err.to_string()))?;
     if config.format_version != FORMAT_VERSION && config.format_version != FORMAT_VERSION_CHAIN {
         return Err(Error::UnsupportedFormat(config.format_version));
     }
     validate_config(&config)?;
+    // Older keyrings stored `.age`. Locked files always use `.wardlet`.
+    config.settings.encryption_output_suffix = crate::ops::DEFAULT_SUFFIX.into();
     Ok(config)
 }
 
@@ -403,10 +409,14 @@ mod tests {
         let err = load_config(&config.to_toml().unwrap()).unwrap_err();
         assert!(err.to_string().contains("missing version 1"), "{err}");
 
-        // Path-like encryption suffix.
-        let mut config = Config::new(&sample_recipient());
-        config.settings.encryption_output_suffix = "../x".into();
-        let err = load_config(&config.to_toml().unwrap()).unwrap_err();
+        // Path-like encryption suffix. `to_toml` always writes `.wardlet`, so
+        // plant the bad value in the file text the way a tampered config would.
+        let config = Config::new(&sample_recipient());
+        let text = config.to_toml().unwrap().replace(
+            "encryption_output_suffix = \".wardlet\"",
+            "encryption_output_suffix = \"../x\"",
+        );
+        let err = load_config(&text).unwrap_err();
         assert!(err.to_string().contains("safe file extension"), "{err}");
     }
 
@@ -420,6 +430,33 @@ mod tests {
         assert_eq!(
             loaded.settings.encryption_output_suffix,
             crate::ops::DEFAULT_SUFFIX
+        );
+    }
+
+    #[test]
+    fn a_legacy_age_suffix_loads_as_wardlet() {
+        let config = Config::new(&sample_recipient());
+        let text = config.to_toml().unwrap().replace(
+            "encryption_output_suffix = \".wardlet\"",
+            "encryption_output_suffix = \".age\"",
+        );
+        assert!(
+            text.contains("encryption_output_suffix = \".age\""),
+            "{text}"
+        );
+        let loaded = load_config(&text).unwrap();
+        assert_eq!(
+            loaded.settings.encryption_output_suffix,
+            crate::ops::DEFAULT_SUFFIX
+        );
+        let rewritten = loaded.to_toml().unwrap();
+        assert!(
+            rewritten.contains("encryption_output_suffix = \".wardlet\""),
+            "{rewritten}"
+        );
+        assert!(
+            !rewritten.contains("encryption_output_suffix = \".age\""),
+            "{rewritten}"
         );
     }
 

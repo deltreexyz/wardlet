@@ -19,6 +19,8 @@ use crate::Error;
 use crate::master::Master;
 
 /// User-facing ciphertext suffix. Internal keyring files stay `.age`.
+/// Locked files always use this suffix. Older keyrings may still store `.age`
+/// in `config.toml`; that setting is ignored.
 pub const DEFAULT_SUFFIX: &str = ".wardlet";
 /// Earlier Wardlet builds wrote user files with this suffix. Decrypt refuses them with a hint.
 const LEGACY_USER_SUFFIX: &str = ".age";

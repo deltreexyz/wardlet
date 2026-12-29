@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 #[derive(Parser)]
 #[command(
     name = "wardlet",
-    version,
+    version = env!("WARDLET_APP_VERSION"),
     about = "Post-quantum file encryption unlocked by your FIDO2 hardware key.",
     long_about = "Post-quantum file encryption unlocked by your FIDO2 hardware key.",
     after_help = "\
@@ -146,7 +146,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     ));
     match cli.command {
         Command::Version => {
-            println!("wardlet {}", env!("CARGO_PKG_VERSION"));
+            println!("wardlet {}", env!("WARDLET_APP_VERSION"));
             Ok(())
         }
         Command::Init => init(cli.dir, true),
@@ -717,7 +717,7 @@ fn encrypt(
     if !dir.join("config.toml").is_file() {
         return Err(Error::KeyringNotFound);
     }
-    let suffix = file_suffix(&dir);
+    let suffix = ops::DEFAULT_SUFFIX;
     let stamp = keyring_stamp(&dir)?;
     let version = stamp.version;
     // Replace is the default. --stdout never deletes; --keep leaves plaintext.
@@ -730,7 +730,7 @@ fn encrypt(
         remove_source: false,
         stdout,
         force,
-        suffix: &suffix,
+        suffix,
         stamp: Some(stamp),
         keyring_dir: Some(&dir),
     };
@@ -814,13 +814,13 @@ fn decrypt(
     if !dir.join("config.toml").is_file() {
         return Err(Error::KeyringNotFound);
     }
-    let suffix = file_suffix(&dir);
+    let suffix = ops::DEFAULT_SUFFIX;
     let request = ops::DecryptRequest {
         paths,
         recursive,
         output: output.as_deref(),
         force,
-        suffix: &suffix,
+        suffix,
     };
     print_path_action("Decrypting", paths);
     ops::preflight_decrypt(&request)?;
@@ -837,9 +837,9 @@ fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
     debug::log("editing a locked file");
     refuse_keyring_export_path(file)?;
     let dir = keyring_dir(dir)?;
-    let suffix = file_suffix(&dir);
-    let ciphertext = resolve_edit_ciphertext(file, &suffix)?;
-    let plain_name = plaintext_name(&ciphertext, &suffix)?;
+    let suffix = ops::DEFAULT_SUFFIX;
+    let ciphertext = resolve_edit_ciphertext(file, suffix)?;
+    let plain_name = plaintext_name(&ciphertext, suffix)?;
     let natural_plain = path_parent(&ciphertext).join(&plain_name);
     if natural_plain.exists() {
         return Err(Error::Other(format!(
@@ -879,7 +879,7 @@ fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
             recursive: false,
             output: Some(&work),
             force: true,
-            suffix: &suffix,
+            suffix,
         },
     );
     if let Err(err) = decrypt_result {
@@ -904,7 +904,7 @@ fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
         &ciphertext,
         &plain,
         &work,
-        &suffix,
+        suffix,
         "Updated",
         before,
     )
@@ -913,8 +913,8 @@ fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
 fn new_file(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
     debug::log("creating a locked file");
     let dir = keyring_dir(dir)?;
-    let suffix = file_suffix(&dir);
-    let (ciphertext, plain_name) = resolve_new_paths(file, &suffix)?;
+    let suffix = ops::DEFAULT_SUFFIX;
+    let (ciphertext, plain_name) = resolve_new_paths(file, suffix)?;
     let natural_plain = path_parent(&ciphertext).join(&plain_name);
     if natural_plain.exists() {
         return Err(Error::Other(format!(
@@ -948,7 +948,7 @@ fn new_file(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
         &ciphertext,
         &plain,
         &work,
-        &suffix,
+        suffix,
         "Created",
         None,
     )
@@ -1282,15 +1282,6 @@ fn path_size_label(path: &Path) -> Option<String> {
     ops::large_file_size_label(meta.len())
 }
 
-fn file_suffix(dir: &std::path::Path) -> String {
-    let Ok(text) = std::fs::read_to_string(dir.join("config.toml")) else {
-        return ops::DEFAULT_SUFFIX.into();
-    };
-    keyring::load_config(&text)
-        .map(|config| config.settings.encryption_output_suffix)
-        .unwrap_or_else(|_| ops::DEFAULT_SUFFIX.into())
-}
-
 fn report_actions(actions: &[FileAction], verb: &str) {
     for action in actions {
         match action {
@@ -1469,7 +1460,7 @@ fn print_authorized_keys(members: &[MemberInfo]) {
 fn print_banner() {
     println!(
         "Wardlet {}\nPost-quantum file encryption unlocked by your FIDO2 hardware key.\n",
-        env!("CARGO_PKG_VERSION")
+        env!("WARDLET_APP_VERSION")
     );
 }
 
