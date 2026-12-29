@@ -2,6 +2,7 @@
 
 Linux desktop front-end for Wardlet. Links `wardlet-core` directly (same keyring
 directory and `.wardlet` files as the CLI). It does not shell out to `wardlet`.
+Opening a `.wardlet-keyring` export is refused; import that file with the CLI.
 
 Post-quantum file encryption unlocked by your FIDO2 hardware key. A `.wardlet`
 file is a standard age-format file that needs your Wardlet keyring and hardware

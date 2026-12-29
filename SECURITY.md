@@ -13,7 +13,9 @@ Wardlet encrypts files with age using hybrid ML-KEM-768 + X25519 recipients
 (`age1pq…`). Locked user files end with `.wardlet`. A `.wardlet` file is a
 standard age-format file that needs your Wardlet keyring and hardware key (or
 recovery code) to open. The keyring directory defaults to
-`$XDG_CONFIG_HOME/wardlet` (`~/.config/wardlet` when that variable is unset).
+`$XDG_CONFIG_HOME/wardlet/keyring` (`~/.config/wardlet/keyring` when that
+variable is unset). A keyring export is a separate file ending in
+`.wardlet-keyring`; it is not a locked user file.
 The master identity is never written to disk in the clear; each
 hardware key holds one wrapped copy, derived from the key's FIDO2 hmac-secret,
 so a copied disk without a hardware key cannot open the files. The recovery

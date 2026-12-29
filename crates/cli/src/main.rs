@@ -35,11 +35,11 @@ Examples:
   wardlet new notes.txt         Create a locked file in your editor
   wardlet status                Show keyring version and post-quantum encryption
   wardlet index                 List locked files this machine has recorded
-  wardlet export keyring.wardlet
-  wardlet import keyring.wardlet"
+  wardlet export keyring.wardlet-keyring
+  wardlet import keyring.wardlet-keyring"
 )]
 struct Cli {
-    /// Keyring directory. Defaults to $XDG_CONFIG_HOME/wardlet, or ~/.config/wardlet.
+    /// Keyring directory. Defaults to $XDG_CONFIG_HOME/wardlet/keyring, or ~/.config/wardlet/keyring.
     #[arg(long, global = true)]
     dir: Option<PathBuf>,
 
@@ -114,8 +114,10 @@ enum Command {
     /// Unlock with the recovery code. The code keeps working until it is replaced.
     Recover,
     /// Write the keyring to one file. Encrypted files and the recovery code stay where they are.
+    /// A name with no extension gets `.wardlet-keyring`. `.wardlet` is refused.
     Export { file: PathBuf },
-    /// Create a keyring from an export. Refuses when a keyring is already there.
+    /// Create a keyring from an export. Identifies the file by its WARDLET-KEYRING marker.
+    /// Refuses when a keyring is already there.
     Import { file: PathBuf },
     /// Print the version.
     Version,
@@ -470,9 +472,13 @@ fn unlock_for_visit(dir: &std::path::Path) -> Result<Master, Error> {
 
 fn export_cmd(dir: Option<PathBuf>, file: &std::path::Path) -> Result<(), Error> {
     let dir = keyring_dir(dir)?;
+    let (destination, warning) = resolve_export_destination(file)?;
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
+    }
     debug::log("exporting the keyring");
-    keyring::export_keyring(&dir, file)?;
-    println!("Wrote {}", file.display());
+    keyring::export_keyring(&dir, &destination)?;
+    println!("Wrote {}", destination.display());
     println!(
         "This file is the keyring. The recovery code is not in it. Keep that code where you already stored it."
     );
@@ -480,6 +486,44 @@ fn export_cmd(dir: Option<PathBuf>, file: &std::path::Path) -> Result<(), Error>
     println!("Copy this file to another machine and run wardlet import.");
     println!("That machine can then decrypt files encrypted with this keyring.");
     Ok(())
+}
+
+/// No extension appends `.wardlet-keyring`. `.wardlet` is refused. Other suffixes warn.
+fn resolve_export_destination(file: &Path) -> Result<(PathBuf, Option<String>), Error> {
+    let name = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| Error::Other(format!("{} has no file name", file.display())))?;
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".wardlet") && !lower.ends_with(keyring::EXPORT_SUFFIX) {
+        let stem = name
+            .get(..name.len() - ".wardlet".len())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("keyring");
+        let suggested = file.with_file_name(format!("{stem}{}", keyring::EXPORT_SUFFIX));
+        return Err(Error::Other(format!(
+            "{} uses the .wardlet suffix, which is for locked files. Export the keyring as {}.",
+            file.display(),
+            suggested.display()
+        )));
+    }
+    if Path::new(name).extension().is_none() {
+        return Ok((
+            file.with_file_name(format!("{name}{}", keyring::EXPORT_SUFFIX)),
+            None,
+        ));
+    }
+    if lower.ends_with(keyring::EXPORT_SUFFIX) {
+        return Ok((file.to_path_buf(), None));
+    }
+    Ok((
+        file.to_path_buf(),
+        Some(format!(
+            "warning: {} does not end with {}. Keyring exports usually use that suffix.",
+            file.display(),
+            keyring::EXPORT_SUFFIX
+        )),
+    ))
 }
 
 fn import_cmd(dir: Option<PathBuf>, file: &std::path::Path) -> Result<(), Error> {
@@ -765,6 +809,7 @@ fn decrypt(
     force: bool,
 ) -> Result<(), Error> {
     debug::log("decrypting named paths");
+    refuse_keyring_export_paths(paths)?;
     let dir = keyring_dir(dir)?;
     if !dir.join("config.toml").is_file() {
         return Err(Error::KeyringNotFound);
@@ -790,6 +835,7 @@ fn decrypt(
 
 fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
     debug::log("editing a locked file");
+    refuse_keyring_export_path(file)?;
     let dir = keyring_dir(dir)?;
     let suffix = file_suffix(&dir);
     let ciphertext = resolve_edit_ciphertext(file, &suffix)?;
@@ -1374,6 +1420,23 @@ fn command_name(command: &Command) -> &'static str {
         Command::Import { .. } => "import",
         Command::Version => "version",
     }
+}
+
+fn refuse_keyring_export_paths(paths: &[PathBuf]) -> Result<(), Error> {
+    for path in paths {
+        refuse_keyring_export_path(path)?;
+    }
+    Ok(())
+}
+
+fn refuse_keyring_export_path(path: &Path) -> Result<(), Error> {
+    if keyring::looks_like_keyring_export(path) {
+        return Err(Error::Other(format!(
+            "{} is a keyring export; use wardlet import",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 fn keyring_dir(dir: Option<PathBuf>) -> Result<PathBuf, Error> {

@@ -334,12 +334,13 @@ fn run_decrypt(
     pin: &PinBridge,
     status: &StatusBus,
 ) -> Result<WorkerOk, Error> {
+    if keyring::looks_like_keyring_export(&path) {
+        return Err(Error::Other(format!(
+            "{} is a keyring export; use wardlet import",
+            path.display()
+        )));
+    }
     status.set(format!("Decrypting {}", path.display()));
-    let master = fido::unlock_keyring_with_hardware(dir, pin, status, "decrypt")?;
-    let chain = masters_covering(dir, master)?;
-    let text = std::fs::read_to_string(dir.join("config.toml")).map_err(Error::io)?;
-    let config = keyring::load_config(&text)?;
-    let version = keyring::keyring_version(&config);
     let request = DecryptRequest {
         paths: std::slice::from_ref(&path),
         recursive: false,
@@ -348,6 +349,11 @@ fn run_decrypt(
         suffix: wardlet_core::ops::DEFAULT_SUFFIX,
     };
     wardlet_core::ops::preflight_decrypt(&request)?;
+    let master = fido::unlock_keyring_with_hardware(dir, pin, status, "decrypt")?;
+    let chain = masters_covering(dir, master)?;
+    let text = std::fs::read_to_string(dir.join("config.toml")).map_err(Error::io)?;
+    let config = keyring::load_config(&text)?;
+    let version = keyring::keyring_version(&config);
     decrypt_keyring(&chain, &config.keyring_id, version, &request)?;
     Ok(WorkerOk::Message(format!(
         "Opened beside the locked file: {}",

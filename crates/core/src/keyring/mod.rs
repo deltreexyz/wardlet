@@ -17,7 +17,9 @@ pub mod keys;
 pub mod members;
 pub(crate) mod names;
 
-pub use bundle::{copy_keyring, export_keyring, import_keyring};
+pub use bundle::{
+    EXPORT_SUFFIX, copy_keyring, export_keyring, import_keyring, looks_like_keyring_export,
+};
 pub use epochs::{is_latest_master, masters_covering, rotate_keyring};
 pub use format::{Config, FORMAT_VERSION, keyring_version, load_config};
 pub use index::{IndexEntry, load as load_index, prune as prune_index, upsert, upsert_many};
@@ -46,14 +48,16 @@ pub fn default_dir() -> Result<PathBuf, Error> {
     )
 }
 
-/// `$XDG_CONFIG_HOME/wardlet`, or the platform config directory plus `wardlet`.
-/// The previous default ended in `wardlet/keyring`. `~/.wardlet` is not used.
+/// `$XDG_CONFIG_HOME/wardlet/keyring`, or the platform config directory plus
+/// `wardlet/keyring`. `~/.wardlet` is not used.
 pub fn default_dir_from(
     xdg_config_home: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,
     appdata: Option<&std::ffi::OsStr>,
 ) -> Result<PathBuf, Error> {
-    Ok(config_root(xdg_config_home, home, appdata)?.join("wardlet"))
+    Ok(config_root(xdg_config_home, home, appdata)?
+        .join("wardlet")
+        .join("keyring"))
 }
 
 fn config_root(
@@ -95,31 +99,38 @@ fn config_root(
     }
 }
 
-/// One-line hint when the new default is empty and an older keyring directory is still present.
+/// One-line hint when the default is empty and a keyring is still sitting in
+/// the parent config directory (from a build that used `<config>/wardlet`) or
+/// in `~/.wardlet`.
 pub fn legacy_keyring_hint(new_dir: &Path) -> Option<String> {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    legacy_keyring_hint_from(new_dir, home.as_deref())
+}
+
+fn legacy_keyring_hint_from(new_dir: &Path, home: Option<&std::ffi::OsStr>) -> Option<String> {
     if new_dir.join("config.toml").is_file() {
         return None;
     }
-    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
-    let home = PathBuf::from(home);
-    let mut candidates = vec![home.join(".wardlet")];
-    if let Ok(previous) = previous_default_dir() {
-        candidates.push(previous);
+    let mut candidates = Vec::new();
+    if let Some(parent) = new_dir.parent().filter(|path| !path.as_os_str().is_empty()) {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(home) = home.filter(|home| !home.is_empty()) {
+        candidates.push(PathBuf::from(home).join(".wardlet"));
     }
     for old in candidates {
+        if old == new_dir {
+            continue;
+        }
         if old.join("config.toml").is_file() {
             return Some(format!(
-                "Found a keyring at {}. Move it to {}.",
+                "Found a keyring at {}. Move it into {}.",
                 old.display(),
                 new_dir.display()
             ));
         }
     }
     None
-}
-
-fn previous_default_dir() -> Result<PathBuf, Error> {
-    Ok(default_dir()?.join("keyring"))
 }
 
 pub fn init_hardware_keyring(
@@ -245,7 +256,7 @@ mod tests {
 
     use rand::RngCore;
 
-    use super::{default_dir_from, init_hardware_keyring};
+    use super::{default_dir_from, init_hardware_keyring, legacy_keyring_hint_from};
     use crate::Error;
     use crate::keyring::members::HardwareMemberParams;
 
@@ -292,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn default_dir_is_the_platform_config_wardlet_directory() {
+    fn default_dir_is_the_platform_config_wardlet_keyring_directory() {
         let dir = default_dir_from(
             Some(std::ffi::OsStr::new("/tmp/xdg-config")),
             Some(std::ffi::OsStr::new("/tmp/home")),
@@ -300,7 +311,12 @@ mod tests {
         )
         .unwrap();
         #[cfg(windows)]
-        assert_eq!(dir, PathBuf::from("/tmp/appdata").join("wardlet"));
+        assert_eq!(
+            dir,
+            PathBuf::from("/tmp/appdata")
+                .join("wardlet")
+                .join("keyring")
+        );
         #[cfg(target_os = "macos")]
         assert_eq!(
             dir,
@@ -308,13 +324,35 @@ mod tests {
                 .join("Library")
                 .join("Application Support")
                 .join("wardlet")
+                .join("keyring")
         );
         #[cfg(not(any(windows, target_os = "macos")))]
-        assert_eq!(dir, PathBuf::from("/tmp/xdg-config").join("wardlet"));
-        assert!(!dir.ends_with("keyring"));
+        assert_eq!(
+            dir,
+            PathBuf::from("/tmp/xdg-config")
+                .join("wardlet")
+                .join("keyring")
+        );
+        assert!(dir.ends_with("keyring"));
         assert_ne!(
             dir.file_name().and_then(|name| name.to_str()),
             Some(".wardlet")
         );
+    }
+
+    #[test]
+    fn hint_when_a_keyring_sits_in_the_parent_config_directory() {
+        let dir = TempDir::new();
+        let parent = dir.0.join("wardlet");
+        let keyring = parent.join("keyring");
+        fs::create_dir_all(&parent).unwrap();
+        fs::write(parent.join("config.toml"), b"format_version = 1\n").unwrap();
+        let hint = legacy_keyring_hint_from(&keyring, None).unwrap();
+        assert!(hint.contains(&parent.display().to_string()), "{hint}");
+        assert!(hint.contains(&keyring.display().to_string()), "{hint}");
+        assert!(hint.contains("Move it into"), "{hint}");
+        fs::create_dir_all(&keyring).unwrap();
+        fs::write(keyring.join("config.toml"), b"format_version = 1\n").unwrap();
+        assert!(legacy_keyring_hint_from(&keyring, None).is_none());
     }
 }
