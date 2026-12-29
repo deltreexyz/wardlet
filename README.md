@@ -18,12 +18,13 @@ Free and open source. A command-line tool for Linux today, with a desktop app la
 
 Linux only for now. Build from source; packaged releases are next.
 
-Install Rust with [rustup](https://rustup.rs), then load Cargo into the current shell:
+Install Rust 1.95 or newer with the [rustup](https://rustup.rs) script, or with a distro package such as `sudo apt install rustup` on Ubuntu:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-. "$HOME/.cargo/env"
 ```
+
+If `~/.cargo/env` exists, load Cargo into the current shell with `. "$HOME/.cargo/env"`. Distro rustup packages put `cargo` and `rustc` in `/usr/bin` and do not create that file.
 
 Rust needs a C linker. If `cc` is missing, install a C compiler: `build-essential` on Debian/Ubuntu, `gcc` on Fedora, `base-devel` on Arch.
 
@@ -31,10 +32,20 @@ From the Wardlet source directory:
 
 ```bash
 cargo install --path crates/cli --locked
+command -v wardlet
 wardlet --version
 ```
 
-That puts `wardlet` in `~/.cargo/bin`, which rustup adds to `PATH`. Optional desktop app:
+`cargo install` puts `wardlet` in `~/.cargo/bin`. If `command -v wardlet` prints nothing, add that directory to `PATH` and reload the shell:
+
+```bash
+echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.bashrc
+. ~/.bashrc
+```
+
+Use `~/.profile` instead of `~/.bashrc` when that is the file your login shell reads. If `wardlet --version` does not show the version you just built, run `type -a wardlet`. An older copy earlier in `PATH` (for example `~/.local/bin/wardlet` from a previous manual install) wins; remove it.
+
+Optional desktop app:
 
 ```bash
 cargo install --path crates/gui --locked
@@ -142,7 +153,8 @@ See [crates/gui/README.md](crates/gui/README.md).
 cargo test --workspace
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for releases, [SECURITY.md](SECURITY.md)
+Bump the workspace version in `Cargo.toml` for every user-visible change.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) for releases, [SECURITY.md](SECURITY.md)
 for the threat model and how to report a problem, and
 [docs/manual-hardware-checklist.md](docs/manual-hardware-checklist.md) for
 the hardware checks run before a release.

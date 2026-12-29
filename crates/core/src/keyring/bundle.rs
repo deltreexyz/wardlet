@@ -358,6 +358,7 @@ mod tests {
         looks_like_keyring_export, output_directory,
     };
     use crate::keyring::init_hardware_keyring;
+    use crate::keyring::load_config;
     use crate::keyring::members::HardwareMemberParams;
 
     struct TempDir(std::path::PathBuf);
@@ -533,5 +534,75 @@ mod tests {
         assert!(allowed_path("epochs/1.age"));
         assert!(allowed_path("epochs/recovery-1.age"));
         assert!(!allowed_path("epochs/notes.age"));
+    }
+
+    #[test]
+    fn export_import_keeps_a_legacy_age_suffix_loadable_as_wardlet() {
+        let dir = TempDir::new();
+        let source = dir.0.join("keyring");
+        sample_keyring(&source);
+        let config_path = source.join("config.toml");
+        let text = fs::read_to_string(&config_path).unwrap().replace(
+            "encryption_output_suffix = \".wardlet\"",
+            "encryption_output_suffix = \".age\"",
+        );
+        fs::write(&config_path, &text).unwrap();
+
+        let file = dir.0.join("keyring.wardlet-keyring");
+        export_keyring(&source, &file).unwrap();
+        let restored = dir.0.join("restored");
+        import_keyring(&file, &restored).unwrap();
+
+        let imported = fs::read_to_string(restored.join("config.toml")).unwrap();
+        assert!(
+            imported.contains("encryption_output_suffix = \".age\""),
+            "{imported}"
+        );
+        let loaded = load_config(&imported).unwrap();
+        assert_eq!(
+            loaded.settings.encryption_output_suffix,
+            crate::ops::DEFAULT_SUFFIX
+        );
+
+        let hmac = [0x11u8; 32];
+        let master = crate::keyring::unlock_with_hmac(&restored, &hmac).unwrap();
+        let plain = dir.0.join("note.txt");
+        fs::write(&plain, b"round trip").unwrap();
+        crate::ops::encrypt_paths(
+            &master,
+            &crate::ops::EncryptRequest {
+                paths: std::slice::from_ref(&plain),
+                recursive: false,
+                output: None,
+                remove_source: false,
+                stdout: false,
+                force: false,
+                suffix: crate::ops::DEFAULT_SUFFIX,
+                stamp: Some(crate::ops::FileStamp {
+                    keyring_id: loaded.keyring_id.clone(),
+                    version: 1,
+                }),
+                keyring_dir: Some(&restored),
+            },
+        )
+        .unwrap();
+        let locked = dir.0.join("note.txt.wardlet");
+        assert!(locked.is_file());
+        assert!(!dir.0.join("note.txt.age").exists());
+        crate::ops::decrypt_paths(
+            &master,
+            &crate::ops::DecryptRequest {
+                paths: std::slice::from_ref(&locked),
+                recursive: false,
+                output: Some(&dir.0.join("out")),
+                force: false,
+                suffix: crate::ops::DEFAULT_SUFFIX,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(dir.0.join("out").join("note.txt")).unwrap(),
+            b"round trip"
+        );
     }
 }

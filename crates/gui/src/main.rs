@@ -149,6 +149,9 @@ impl eframe::App for WardletApp {
             ui.label(
                 "Files use hybrid post-quantum encryption (ML-KEM-768 + X25519).",
             );
+            ui.label(
+                egui::RichText::new(format!("Wardlet {}", env!("WARDLET_APP_VERSION"))).weak(),
+            );
             ui.add_space(8.0);
             ui.monospace(self.summary.clone());
             ui.add_space(12.0);
@@ -470,5 +473,54 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(written.keyring_id, config.keyring_id);
+    }
+
+    #[test]
+    fn gui_lock_writes_wardlet_when_config_still_stores_age() {
+        let dir = TempDir::new();
+        let keyring = dir.0.join("keyring");
+        let hmac = [0x55u8; 32];
+        let params = HardwareMemberParams {
+            credential_id: vec![1, 2, 3, 4],
+            rp_id: "wardlet.com".into(),
+            salt: [0x22u8; 32],
+            public_key: vec![9, 9],
+            key_product: "YubiKey".into(),
+            label: "desk".into(),
+        };
+        let created =
+            wardlet_core::keyring::init_hardware_keyring(&keyring, "desk", &hmac, &params).unwrap();
+        let config_path = keyring.join("config.toml");
+        let text = fs::read_to_string(&config_path).unwrap().replace(
+            "encryption_output_suffix = \".wardlet\"",
+            "encryption_output_suffix = \".age\"",
+        );
+        fs::write(&config_path, text).unwrap();
+        let loaded =
+            wardlet_core::keyring::load_config(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(
+            loaded.settings.encryption_output_suffix,
+            wardlet_core::ops::DEFAULT_SUFFIX
+        );
+
+        let source = dir.0.join("note.txt");
+        fs::write(&source, b"hello").unwrap();
+        encrypt_paths(
+            &created.master,
+            &EncryptRequest {
+                paths: std::slice::from_ref(&source),
+                recursive: false,
+                output: None,
+                remove_source: false,
+                stdout: false,
+                force: false,
+                suffix: wardlet_core::ops::DEFAULT_SUFFIX,
+                stamp: Some(file_stamp(&keyring).unwrap()),
+                keyring_dir: Some(&keyring),
+            },
+        )
+        .unwrap();
+        assert!(dir.0.join("note.txt.wardlet").is_file());
+        assert!(!dir.0.join("note.txt.age").exists());
     }
 }

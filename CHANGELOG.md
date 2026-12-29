@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-29
+
+- `wardlet --version` and `wardlet version` print the short git commit when
+  the build can read it, for example `wardlet 0.3.0 (1bd56ef)`, and add
+  `-dirty` when the tree has uncommitted changes. A build without git or
+  `.git` prints the package version alone.
+- Keyrings created before the `.wardlet` suffix still stored `.age` in
+  `config.toml`. `enc` now always writes `.wardlet`, including those
+  keyrings and copies imported from an older export. Nothing in the CLI or
+  GUI set a custom suffix, so the stored value is ignored. The next keyring
+  save writes `.wardlet`.
+- README install steps work with both the rustup.rs script and distro
+  rustup packages, which do not create `~/.cargo/env` or put `~/.cargo/bin`
+  on `PATH`.
 - Linux builds no longer need `libudev-dev` or `pkg-config`. `ctap-fido2` is
   patched to hidapi's pure-Rust `linux-native-basic-udev` backend so
   `cargo build --release` works with rustup/cargo and a C linker.
