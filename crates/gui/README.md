@@ -7,6 +7,9 @@ Built with egui so it compiles without system GTK development headers. The
 product architecture matches the planned GTK app: FIDO/PIN in the GUI, crypto
 and keyring logic in core.
 
+Compile with rustup/cargo and a C linker. Running the window still needs a
+desktop session with the usual X11 libraries.
+
 ```bash
 cargo run -p wardlet-gui
 # or

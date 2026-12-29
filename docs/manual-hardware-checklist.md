@@ -4,6 +4,18 @@ The FIDO2 layer has no mock authenticator, so these steps are a release gate.
 Run them on real hardware before tagging a release: a YubiKey 5 and a
 Trezor Safe 3. Use a throwaway `--dir` for each run.
 
+CI can compile the Linux HID stack, but it cannot plug in a key. After the
+hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
+
+1. `wardlet` lists or opens the plugged-in key (`init` / `dec` finds it). If
+   permission is denied, install the udev rule and re-plug.
+2. Enrollment still asks for a touch, and a key with a FIDO2 PIN still asks
+   for that PIN.
+3. hmac-secret unlock works: `enc` then `dec` with the same key.
+4. Repeat with the second key type (YubiKey 5 and Trezor Safe 3).
+5. If the GUI is in the release, `wardlet-gui` can enroll and open a file
+   with the same key.
+
 ## Two keys, one keyring
 
 1. `wardlet --dir /tmp/check-a init` with the first key. Save the recovery code.

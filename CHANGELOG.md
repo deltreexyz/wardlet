@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Linux builds no longer need `libudev-dev` or `pkg-config`. `ctap-fido2` is
+  patched to hidapi's pure-Rust `linux-native-basic-udev` backend so
+  `cargo build --release` works with rustup/cargo and a C linker.
+
 Format break: this version writes only hybrid post-quantum age recipients.
 Classical X25519 keyrings and locked files from earlier builds are not opened.
 There is no migration command.

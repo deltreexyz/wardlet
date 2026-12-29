@@ -14,10 +14,17 @@ Free and open source. A command-line tool for Linux today, with a desktop app la
 
 Linux only for now. Build from source; packaged releases are next.
 
+Install Rust with [rustup](https://rustup.rs). Cargo also needs a C linker (`cc`); the [Rust book](https://doc.rust-lang.org/book/ch01-01-installation.html) notes that a C compiler supplies one. Those two pieces are the full compile prerequisite list.
+
 ```bash
-cargo build --release -p wardlet
+cargo build --release
 install -m 755 target/release/wardlet ~/.local/bin/wardlet
+# optional desktop app:
+# cargo build --release -p wardlet-gui
+# install -m 755 target/release/wardlet-gui ~/.local/bin/wardlet-gui
 ```
+
+`cargo install --path crates/cli` also works. Running the GUI still needs a normal desktop session (X11 libraries loaded at runtime). Talking to a FIDO2 key needs permission to open the hidraw device; see the udev rule below.
 
 If your security key already works for website login (FIDO2), try Wardlet next — no extra setup on most desktops.
 
