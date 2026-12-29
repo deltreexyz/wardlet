@@ -18,7 +18,10 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 use crate::master::Master;
 
-const DEFAULT_SUFFIX: &str = ".age";
+/// User-facing ciphertext suffix. Internal keyring files stay `.age`.
+pub const DEFAULT_SUFFIX: &str = ".wardlet";
+/// Earlier Wardlet builds wrote user files with this suffix. Decrypt refuses them with a hint.
+const LEGACY_USER_SUFFIX: &str = ".age";
 /// A file this large is checked by reading it twice, so the wait is visible.
 const LARGE_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -362,14 +365,28 @@ fn collect_one(
     if !meta.is_file() {
         return Err(Error::Other(format!("{} is not a file", path.display())));
     }
-    let name_is_ciphertext = file_name(path)?.ends_with(suffix);
-    if encrypting && name_is_ciphertext {
+    let name = file_name(path)?;
+    let name_is_ciphertext = name.ends_with(suffix);
+    let name_is_legacy_age = suffix != LEGACY_USER_SUFFIX && name.ends_with(LEGACY_USER_SUFFIX);
+    if encrypting && (name_is_ciphertext || name_is_legacy_age) {
+        if is_argument && name_is_legacy_age {
+            return Err(Error::Other(format!(
+                "{} uses the old .age name. This Wardlet writes {suffix} files. If this is a locked Wardlet file from an earlier build, rename it to end with {suffix}.",
+                path.display()
+            )));
+        }
         jobs.push(Job {
             source: path.to_path_buf(),
             root: None,
             skip: true,
         });
         return Ok(());
+    }
+    if !encrypting && is_argument && name_is_legacy_age {
+        return Err(Error::Other(format!(
+            "{} is not a {suffix} file. Locked Wardlet files end with {suffix}. A .wardlet file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open.",
+            path.display()
+        )));
     }
     if !encrypting && !is_argument && !name_is_ciphertext {
         return Ok(());
@@ -433,7 +450,7 @@ fn encrypt_one(
     destination: &Path,
     stamp: Option<&FileStamp>,
 ) -> Result<SourceId, Error> {
-    notice_if_large(source);
+    notice_if_large(source, "Encrypting");
     let source_id = source_identity(source)?;
     if let Some(parent) = destination
         .parent()
@@ -477,7 +494,7 @@ fn encrypt_to_stdout(
     source: &Path,
     stamp: Option<&FileStamp>,
 ) -> Result<(), Error> {
-    notice_if_large(source);
+    notice_if_large(source, "Encrypting");
     let mut input = open_source(source)?;
     let mut output = io::stdout().lock();
     encrypt_reader(master, &mut input, &mut output, stamp)?;
@@ -521,7 +538,7 @@ fn decrypt_one(
     source: &Path,
     destination: &Path,
 ) -> Result<(), Error> {
-    notice_if_large(source);
+    notice_if_large(source, "Decrypting");
     if let Some(parent) = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -694,25 +711,29 @@ fn replace_file(partial: &Path, destination: &Path) -> Result<(), Error> {
     sync_parent(destination)
 }
 
-fn notice_if_large(path: &Path) {
+fn notice_if_large(path: &Path, verb: &str) {
     let Ok(meta) = fs::metadata(path) else {
         return;
     };
-    let Some(message) = large_file_message(path, meta.len()) else {
+    let Some(message) = large_file_message(verb, meta.len()) else {
         return;
     };
     eprintln!("{message}");
 }
 
-fn large_file_message(path: &Path, len: u64) -> Option<String> {
+fn large_file_message(verb: &str, len: u64) -> Option<String> {
     if len < LARGE_FILE_BYTES {
         return None;
     }
-    let mb = len.div_ceil(1024 * 1024);
-    Some(format!(
-        "{} is {mb} MB. Larger files take longer. Please be patient.",
-        path.display()
-    ))
+    Some(format!("{verb}… larger files take a little longer."))
+}
+
+/// Size label for a large file, or `None` when the wait notice is unnecessary.
+pub fn large_file_size_label(len: u64) -> Option<String> {
+    if len < LARGE_FILE_BYTES {
+        return None;
+    }
+    Some(format!("{} MB", len.div_ceil(1024 * 1024)))
 }
 
 fn sync_parent(path: &Path) -> Result<(), Error> {
@@ -749,12 +770,12 @@ fn normalize_suffix(suffix: &str) -> String {
     }
 }
 
-/// Suffix must be a simple extension (e.g. `.age`), never a path fragment.
+/// Suffix must be a simple extension (e.g. `.wardlet`), never a path fragment.
 pub fn validate_output_suffix(suffix: &str) -> Result<String, Error> {
     let normalized = normalize_suffix(suffix);
     if normalized == "." || normalized.len() < 2 {
         return Err(Error::InvalidConfig(
-            "encryption_output_suffix must be a file extension like .age".into(),
+            "encryption_output_suffix must be a file extension like .wardlet".into(),
         ));
     }
     let rest = &normalized[1..];
@@ -956,7 +977,7 @@ mod tests {
                 remove_source,
                 stdout: false,
                 force,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -984,7 +1005,7 @@ mod tests {
             remove_source: false,
             stdout: false,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
             stamp: None,
             keyring_dir: None,
         })
@@ -993,21 +1014,21 @@ mod tests {
 
         let existing = dir.0.join("plain.txt");
         fs::write(&existing, b"here").unwrap();
-        let cipher = dir.0.join("plain.txt.age");
+        let cipher = dir.0.join("plain.txt.wardlet");
         fs::write(&cipher, b"x").unwrap();
         let err = preflight_decrypt(&DecryptRequest {
             paths: std::slice::from_ref(&cipher),
             recursive: false,
             output: None,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
         })
         .unwrap_err();
         assert!(matches!(err, crate::Error::Collision), "{err}");
 
         let plain = dir.0.join("again.txt");
         fs::write(&plain, b"old").unwrap();
-        let locked = dir.0.join("again.txt.age");
+        let locked = dir.0.join("again.txt.wardlet");
         fs::write(&locked, b"newer locked copy").unwrap();
         let err = preflight_encrypt(&EncryptRequest {
             paths: std::slice::from_ref(&plain),
@@ -1016,7 +1037,7 @@ mod tests {
             remove_source: false,
             stdout: false,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
             stamp: None,
             keyring_dir: None,
         })
@@ -1031,7 +1052,7 @@ mod tests {
         let dir = TempDir::new();
         let source = dir.0.join("note.txt");
         fs::write(&source, b"secret").unwrap();
-        let partial = dir.0.join(".note.txt.age.partial");
+        let partial = dir.0.join(".note.txt.wardlet.partial");
         fs::write(&partial, b"planted").unwrap();
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o666)).unwrap();
         let master = Master::generate();
@@ -1044,7 +1065,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1089,7 +1110,7 @@ mod tests {
                 recursive: false,
                 output: Some(&dir.0.join("out")),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -1129,7 +1150,7 @@ mod tests {
                 recursive: false,
                 output: Some(&out),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -1139,17 +1160,20 @@ mod tests {
 
     #[test]
     fn large_file_notice_starts_at_100_mb() {
-        let path = std::path::Path::new("notes.txt");
-        assert!(super::large_file_message(path, 100 * 1024 * 1024 - 1).is_none());
-        let message = super::large_file_message(path, 100 * 1024 * 1024).unwrap();
-        assert!(message.contains("notes.txt is 100 MB"));
-        assert!(message.contains("Please be patient"));
+        assert!(super::large_file_message("Encrypting", 100 * 1024 * 1024 - 1).is_none());
+        let message = super::large_file_message("Encrypting", 100 * 1024 * 1024).unwrap();
+        assert_eq!(message, "Encrypting… larger files take a little longer.");
+        assert!(super::large_file_size_label(100 * 1024 * 1024 - 1).is_none());
+        assert_eq!(
+            super::large_file_size_label(100 * 1024 * 1024).as_deref(),
+            Some("100 MB")
+        );
     }
 
     #[test]
     fn encrypt_skips_age_files_and_refuses_symlinks() {
         let dir = TempDir::new();
-        let age_file = dir.0.join("already.age");
+        let age_file = dir.0.join("already.wardlet");
         fs::write(&age_file, b"age-encryption.org/v1\n").unwrap();
         let master = Master::generate();
         let skipped = encrypt_file(&master, &age_file, false);
@@ -1168,7 +1192,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1185,7 +1209,7 @@ mod tests {
         fs::write(&source, b"keep").unwrap();
         let outside = dir.0.join("outside.txt");
         fs::write(&outside, b"do not clobber").unwrap();
-        let partial = dir.0.join(".note.txt.age.partial");
+        let partial = dir.0.join(".note.txt.wardlet.partial");
         symlink(&outside, &partial).unwrap();
         let master = Master::generate();
         let err = encrypt_paths(
@@ -1197,7 +1221,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1225,7 +1249,7 @@ mod tests {
                 remove_source: true,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1254,7 +1278,7 @@ mod tests {
                 recursive: false,
                 output: Some(&out),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -1270,7 +1294,7 @@ mod tests {
         let inner = nested.join("inner");
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("b.txt"), b"bbb").unwrap();
-        fs::write(nested.join("skip.age"), b"nope").unwrap();
+        fs::write(nested.join("skip.wardlet"), b"nope").unwrap();
         let master = Master::generate();
         let err = encrypt_paths(
             &master,
@@ -1281,7 +1305,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1299,16 +1323,16 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
         )
         .unwrap();
-        assert!(out.join("a.txt.age").is_file());
-        assert!(out.join("inner").join("b.txt.age").is_file());
-        assert!(!out.join("skip.age").exists());
-        assert!(!out.join("skip.age.age").exists());
+        assert!(out.join("a.txt.wardlet").is_file());
+        assert!(out.join("inner").join("b.txt.wardlet").is_file());
+        assert!(!out.join("skip.wardlet").exists());
+        assert!(!out.join("skip.wardlet.wardlet").exists());
     }
 
     #[test]
@@ -1332,7 +1356,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1351,7 +1375,7 @@ mod tests {
                 recursive: false,
                 output: Some(&out),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -1365,7 +1389,7 @@ mod tests {
         fs::write(&source, b"still here").unwrap();
         let blocked = dir.0.join("blocked.txt");
         fs::write(&blocked, b"also here").unwrap();
-        fs::create_dir(dir.0.join("blocked.txt.age")).unwrap();
+        fs::create_dir(dir.0.join("blocked.txt.wardlet")).unwrap();
         let master = Master::generate();
         let err = encrypt_paths(
             &master,
@@ -1376,7 +1400,7 @@ mod tests {
                 remove_source: true,
                 stdout: false,
                 force: true,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
@@ -1384,12 +1408,12 @@ mod tests {
         .unwrap_err();
         let message = err.to_string();
         assert!(
-            message.contains("Already locked") && message.contains("keep.txt.age"),
+            message.contains("Already locked") && message.contains("keep.txt.wardlet"),
             "{message}"
         );
         assert_eq!(fs::read(&source).unwrap(), b"still here");
         assert_eq!(fs::read(&blocked).unwrap(), b"also here");
-        assert!(dir.0.join("keep.txt.age").is_file());
+        assert!(dir.0.join("keep.txt.wardlet").is_file());
     }
 
     #[test]
@@ -1406,7 +1430,7 @@ mod tests {
             remove_source: false,
             stdout: false,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
             stamp: None,
             keyring_dir: Some(&keyring),
         })
@@ -1430,13 +1454,13 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: None,
                 keyring_dir: None,
             },
         )
         .unwrap();
-        assert!(dir.0.join("live.txt.age").is_file());
+        assert!(dir.0.join("live.txt.wardlet").is_file());
         // Simulate a concurrent write after encrypt, before delete.
         fs::write(&source, b"first-and-more").unwrap();
         let err = super::delete_sources(&actions).unwrap_err();
@@ -1445,16 +1469,16 @@ mod tests {
             "{err}"
         );
         assert_eq!(fs::read(&source).unwrap(), b"first-and-more");
-        assert!(dir.0.join("live.txt.age").is_file());
+        assert!(dir.0.join("live.txt.wardlet").is_file());
     }
 
     #[test]
     fn output_suffix_must_be_a_simple_extension() {
-        assert!(super::validate_output_suffix(".age").is_ok());
-        assert!(super::validate_output_suffix("age").is_ok());
+        assert!(super::validate_output_suffix(".wardlet").is_ok());
+        assert!(super::validate_output_suffix("wardlet").is_ok());
         let err = super::validate_output_suffix("../x").unwrap_err();
         assert!(err.to_string().contains("safe file extension"), "{err}");
-        let err = super::validate_output_suffix(".age/../evil").unwrap_err();
+        let err = super::validate_output_suffix(".wardlet/../evil").unwrap_err();
         assert!(err.to_string().contains("safe file extension"), "{err}");
     }
 
@@ -1482,7 +1506,7 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: Some(FileStamp {
                     keyring_id: "abc".into(),
                     version: 1,
@@ -1491,7 +1515,7 @@ mod tests {
             },
         )
         .unwrap();
-        let header = header_text(&dir.0.join("note.txt.age"));
+        let header = header_text(&dir.0.join("note.txt.wardlet"));
         assert!(header.contains("-> mlkem768x25519 "), "{header}");
         assert!(header.contains("-> wardlet-v1 abc 1"), "{header}");
         assert!(!header.contains("-> X25519 "), "{header}");
@@ -1537,9 +1561,27 @@ mod tests {
     }
 
     #[test]
-    fn classical_x25519_files_are_refused() {
+    fn decrypt_refuses_a_legacy_age_name_with_a_hint() {
         let dir = TempDir::new();
         let cipher = dir.0.join("old.txt.age");
+        fs::write(&cipher, b"age-encryption.org/v1\n").unwrap();
+        let err = preflight_decrypt(&DecryptRequest {
+            paths: std::slice::from_ref(&cipher),
+            recursive: false,
+            output: None,
+            force: false,
+            suffix: ".wardlet",
+        })
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains(".wardlet"), "{message}");
+        assert!(message.contains(".age"), "{message}");
+    }
+
+    #[test]
+    fn classical_x25519_files_are_refused() {
+        let dir = TempDir::new();
+        let cipher = dir.0.join("old.txt.wardlet");
         fs::write(
             &cipher,
             b"age-encryption.org/v1\n-> X25519 abc\nAAAA\n--- mac\n",
@@ -1553,7 +1595,7 @@ mod tests {
                 recursive: false,
                 output: Some(&dir.0.join("out")),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap_err();

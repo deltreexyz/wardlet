@@ -6,7 +6,11 @@
 
 Your key is the lock.
 
-Wardlet locks files with the security keys you already own. A locked file replaces the original in place. A hardware key or the recovery code opens it. No account, no upload.
+Post-quantum file encryption unlocked by your FIDO2 hardware key.
+
+Wardlet locks files with the security keys you already own. Files are encrypted with hybrid post-quantum encryption (ML-KEM-768 + X25519) so they stay safe even against future quantum computers. A locked file replaces the original in place. A hardware key or the recovery code opens it. No account, no upload.
+
+A `.wardlet` file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open. The keyring itself lives in `$XDG_CONFIG_HOME/wardlet` (or `~/.config/wardlet`), so a search for `*.wardlet` finds locked files.
 
 Free and open source. A command-line tool for Linux today, with a desktop app later that opens the same files.
 
@@ -51,8 +55,8 @@ Then:
 
 ```bash
 wardlet init               # register your keys, get a one-time recovery code
-wardlet enc taxes.pdf      # locks in place as taxes.pdf.age
-wardlet dec taxes.pdf.age  # tap a key to open
+wardlet enc taxes.pdf         # locks in place as taxes.pdf.wardlet
+wardlet dec taxes.pdf.wardlet # tap a key to open
 ```
 
 Linux x86_64 with glibc 2.34 or newer is needed. Rust 1.95 or newer is needed to build.
@@ -68,8 +72,8 @@ Good for: SSH keys, `.env` files, tax documents, password-manager exports, scans
 ## How it works
 
 1. **Set up with your keys.** `wardlet init` adds your first security key and shows a recovery code once. Save it. Add more keys later so a lost key is not the end.
-2. **enc — lock a file.** `wardlet enc taxes.pdf` replaces it with `taxes.pdf.age` in the same folder.
-3. **dec — tap to open.** `wardlet dec taxes.pdf.age` — plug in a key and tap it. Without a key, the file can't be read.
+2. **enc — lock a file.** `wardlet enc taxes.pdf` replaces it with `taxes.pdf.wardlet` in the same folder.
+3. **dec — tap to open.** `wardlet dec taxes.pdf.wardlet` — plug in a key and tap it. Without a key, the file can't be read.
 
 > **Changing keys creates a new recovery code.** Adding or removing a key shows a new recovery code once. Store it before you close the terminal. The old recovery code can still open files locked before the change. The new code opens files locked after it, and can open earlier files through the current keyring.
 
@@ -80,11 +84,14 @@ Good for: SSH keys, `.env` files, tax documents, password-manager exports, scans
 - **Several keys, one lock.** Any key you add opens the files. Adding a key doesn't rewrite them.
 - **A recovery code, shown once.** The way back in if every key is lost. Wardlet keeps no copy.
 - **Nothing leaves your machine.** No account, no cloud, no upload.
+- **Post-quantum by default.** Files use hybrid post-quantum encryption (ML-KEM-768 + X25519).
 - **Open format, open source.** Files use the age format with hybrid post-quantum recipients. The source is public, so you can audit the lock yourself.
 
 ## Commands
 
-`wardlet new notes.txt` creates a locked file in your editor, and `wardlet edit notes.txt.age` opens one and locks it again when you quit. The editor is `$EDITOR` if set, otherwise nano, falling back to vi.
+`wardlet new notes.txt` creates a locked file in your editor, and `wardlet edit notes.txt.wardlet` opens one and locks it again when you quit. The editor is `$EDITOR` if set, otherwise nano, falling back to vi.
+
+Locked files end with `.wardlet`. A `.wardlet` file is a standard age-format file that needs your Wardlet keyring and hardware key (or recovery code) to open.
 
 `wardlet config` adds or removes keys, then saves the keyring once when you quit and shows a new recovery code. After a change, export the keyring and import it on every other computer. An older copy cannot open files locked after the change. The recovery code is not inside the export.
 

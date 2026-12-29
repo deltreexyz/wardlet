@@ -118,7 +118,7 @@ fn derive_hmac_from_connected_key(targets: &[HardwareMemberParams]) -> Result<[u
         check_pin_protocol(&mut auth)?;
         let pin = prompt_pin_if_needed(&mut auth, "", false)?;
         let pin_ref = pin.as_deref();
-        eprintln!("Touch the key to unlock…");
+        eprintln!("Touch your key…");
         for params in candidates {
             let public_key = CredentialPublicKey::from_cose_bytes(params.public_key.clone())
                 .map_err(map_ctap)?;
@@ -186,12 +186,12 @@ fn is_no_credentials(err: &ctap_fido2::error::Error) -> bool {
 }
 
 /// Unlock with whichever enrolled key is plugged in. The key list stays hidden.
-pub fn unlock_keyring_with_hardware(dir: &std::path::Path) -> Result<Master, Error> {
+pub fn unlock_keyring_with_hardware(dir: &std::path::Path, action: &str) -> Result<Master, Error> {
     let targets = keyring::list_hardware_params(dir)?;
     if targets.is_empty() {
         return Err(Error::Other("keyring has no hardware user".into()));
     }
-    eprintln!("Unlock with one of your FIDO2 keys.");
+    eprintln!("Unlock your keyring with a FIDO2 key to {action}.");
     let mut hmac = derive_hmac_from_connected_key(&targets)?;
     let result = keyring::unlock_with_hmac(dir, &hmac);
     hmac.zeroize();

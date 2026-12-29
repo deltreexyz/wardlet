@@ -221,7 +221,7 @@ mod tests {
                 remove_source: true,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: Some(crate::ops::FileStamp {
                     keyring_id: "keyring".into(),
                     version,
@@ -273,11 +273,11 @@ mod tests {
             "keyring",
             2,
             &DecryptRequest {
-                paths: &[plain.with_extension("txt.age")],
+                paths: &[plain.with_extension("txt.wardlet")],
                 recursive: false,
                 output: Some(&early),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -291,11 +291,11 @@ mod tests {
             "keyring",
             1,
             &DecryptRequest {
-                paths: &[later_plain.with_extension("txt.age")],
+                paths: &[later_plain.with_extension("txt.wardlet")],
                 recursive: false,
                 output: Some(&dir.0.join("nope")),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap_err();
@@ -311,11 +311,11 @@ mod tests {
             "keyring",
             1,
             &DecryptRequest {
-                paths: &[plain.with_extension("txt.age")],
+                paths: &[plain.with_extension("txt.wardlet")],
                 recursive: false,
                 output: Some(&dir.0.join("from-old-code")),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap();
@@ -324,11 +324,11 @@ mod tests {
             "keyring",
             1,
             &DecryptRequest {
-                paths: &[later_plain.with_extension("txt.age")],
+                paths: &[later_plain.with_extension("txt.wardlet")],
                 recursive: false,
                 output: Some(&dir.0.join("old-code-new-file")),
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
             },
         )
         .unwrap_err();
@@ -365,7 +365,7 @@ mod tests {
         let keyring = dir.0.join("keyring");
         let hmac = [0x41u8; 32];
         let created = init_hardware_keyring(&keyring, "one", &hmac, &params("one")).unwrap();
-        let locked = dir.0.join("kept.txt.age");
+        let locked = dir.0.join("kept.txt.wardlet");
         fs::write(&locked, b"cipher").unwrap();
         index::upsert(&keyring, &created.master, &locked, 1).unwrap();
         let before = load_index(&keyring, &created.master).unwrap();

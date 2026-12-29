@@ -52,7 +52,7 @@ fn default_session_timeout() -> u64 {
 }
 
 fn default_suffix() -> String {
-    ".age".into()
+    crate::ops::DEFAULT_SUFFIX.into()
 }
 
 fn default_recursion() -> bool {
@@ -63,7 +63,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             session_timeout_secs: 900,
-            encryption_output_suffix: ".age".into(),
+            encryption_output_suffix: crate::ops::DEFAULT_SUFFIX.into(),
             default_recursion: true,
         }
     }
@@ -417,6 +417,10 @@ mod tests {
         let text = text.replace("[settings]\n", "");
         let loaded = load_config(&text).unwrap();
         assert_eq!(loaded.settings.session_timeout_secs, 900);
+        assert_eq!(
+            loaded.settings.encryption_output_suffix,
+            crate::ops::DEFAULT_SUFFIX
+        );
     }
 
     #[test]

@@ -171,7 +171,7 @@ mod tests {
         let keyring = dir.0.join("keyring");
         let hmac = [0x44u8; 32];
         let created = init_hardware_keyring(&keyring, "desk", &hmac, &params()).unwrap();
-        let locked = dir.0.join("secret.age");
+        let locked = dir.0.join("secret.wardlet");
         fs::write(&locked, b"age").unwrap();
 
         upsert(&keyring, &created.master, &locked, 1).unwrap();

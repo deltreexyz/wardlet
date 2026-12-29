@@ -87,10 +87,17 @@ impl WardletApp {
     fn refresh_summary(&mut self) {
         self.summary = match read_keyring_summary(&self.keyring_dir) {
             Ok(text) => text,
-            Err(Error::KeyringNotFound) => format!(
-                "No keyring yet.\nPath: {}\nSet up with your keys to begin.",
-                self.keyring_dir.display()
-            ),
+            Err(Error::KeyringNotFound) => {
+                let mut text = format!(
+                    "No keyring yet.\nPath: {}\nSet up with your keys to begin.",
+                    self.keyring_dir.display()
+                );
+                if let Some(hint) = keyring::legacy_keyring_hint(&self.keyring_dir) {
+                    text.push('\n');
+                    text.push_str(&hint);
+                }
+                text
+            }
             Err(err) => format!("Keyring error: {err}"),
         };
     }
@@ -134,8 +141,13 @@ impl eframe::App for WardletApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Your key is the lock.");
             ui.label(
-                egui::RichText::new("Hardware key file encryption")
-                    .color(egui::Color32::from_rgb(125, 206, 168)),
+                egui::RichText::new(
+                    "Post-quantum file encryption unlocked by your FIDO2 hardware key",
+                )
+                .color(egui::Color32::from_rgb(125, 206, 168)),
+            );
+            ui.label(
+                "Files use hybrid post-quantum encryption (ML-KEM-768 + X25519).",
             );
             ui.add_space(8.0);
             ui.monospace(self.summary.clone());
@@ -169,7 +181,7 @@ impl eframe::App for WardletApp {
                     .add_enabled(!self.busy, egui::Button::new("Open locked file"))
                     .clicked()
                     && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Locked file", &["age"])
+                        .add_filter("Wardlet file", &["wardlet"])
                         .pick_file()
                 {
                     self.start(Job::Decrypt { path });
@@ -278,7 +290,8 @@ fn run_encrypt(
     pin: &PinBridge,
     status: &StatusBus,
 ) -> Result<WorkerOk, Error> {
-    let master = fido::unlock_keyring_with_hardware(dir, pin, status)?;
+    status.set(format!("Encrypting {}", path.display()));
+    let master = fido::unlock_keyring_with_hardware(dir, pin, status, "encrypt")?;
     if !keyring::is_latest_master(dir, &master)? {
         return Err(Error::Other(
             "this key opens an older keyring copy. Import the latest keyring.".into(),
@@ -294,7 +307,7 @@ fn run_encrypt(
         remove_source: false,
         stdout: false,
         force: false,
-        suffix: ".age",
+        suffix: wardlet_core::ops::DEFAULT_SUFFIX,
         stamp,
         keyring_dir: Some(dir),
     };
@@ -321,7 +334,8 @@ fn run_decrypt(
     pin: &PinBridge,
     status: &StatusBus,
 ) -> Result<WorkerOk, Error> {
-    let master = fido::unlock_keyring_with_hardware(dir, pin, status)?;
+    status.set(format!("Decrypting {}", path.display()));
+    let master = fido::unlock_keyring_with_hardware(dir, pin, status, "decrypt")?;
     let chain = masters_covering(dir, master)?;
     let text = std::fs::read_to_string(dir.join("config.toml")).map_err(Error::io)?;
     let config = keyring::load_config(&text)?;
@@ -331,7 +345,7 @@ fn run_decrypt(
         recursive: false,
         output: None,
         force: false,
-        suffix: ".age",
+        suffix: wardlet_core::ops::DEFAULT_SUFFIX,
     };
     wardlet_core::ops::preflight_decrypt(&request)?;
     decrypt_keyring(&chain, &config.keyring_id, version, &request)?;
@@ -440,13 +454,13 @@ mod tests {
                 remove_source: false,
                 stdout: false,
                 force: false,
-                suffix: ".age",
+                suffix: ".wardlet",
                 stamp: Some(stamp),
                 keyring_dir: Some(&keyring),
             },
         )
         .unwrap();
-        let written = wardlet_core::ops::file_stamp(&source.with_extension("txt.age"))
+        let written = wardlet_core::ops::file_stamp(&source.with_extension("txt.wardlet"))
             .unwrap()
             .unwrap();
         assert_eq!(written.keyring_id, config.keyring_id);

@@ -18,24 +18,28 @@ use zeroize::Zeroize;
 #[command(
     name = "wardlet",
     version,
-    about = "Your key is the lock. Encrypt files with the security key you already own.",
+    about = "Post-quantum file encryption unlocked by your FIDO2 hardware key.",
+    long_about = "Post-quantum file encryption unlocked by your FIDO2 hardware key.",
     after_help = "\
+Files are encrypted with hybrid post-quantum encryption (ML-KEM-768 + X25519) so they stay safe even against future quantum computers.
+
 Examples:
-  wardlet init               First run. Create the keyring and enroll a FIDO2 key
-  wardlet config             Add or remove a key
-  wardlet enc README.md      Lock a file in place (removes the original after verify)
-  wardlet enc --keep note.md Keep the plaintext beside the locked file
-  wardlet enc -r ~/secrets   Lock every file in a directory
-  wardlet dec README.md.age  Decrypt a file
-  wardlet edit notes.txt.age Edit a locked file in your editor, then encrypt it again
-  wardlet new notes.txt      Create a locked file in your editor
-  wardlet status             Show keyring version and post-quantum encryption
-  wardlet index              List locked files this machine has recorded
+  wardlet init                  First run. Create the keyring and enroll a FIDO2 key
+  wardlet config                Add or remove a key
+  wardlet enc README.md         Lock a file in place (removes the original after verify)
+  wardlet enc --keep note.md    Keep the plaintext beside the locked file
+  wardlet enc -r ~/secrets      Lock every file in a directory
+  wardlet dec README.md.wardlet Decrypt a file
+  wardlet edit notes.txt.wardlet
+                                Edit a locked file in your editor, then encrypt it again
+  wardlet new notes.txt         Create a locked file in your editor
+  wardlet status                Show keyring version and post-quantum encryption
+  wardlet index                 List locked files this machine has recorded
   wardlet export keyring.wardlet
   wardlet import keyring.wardlet"
 )]
 struct Cli {
-    /// Keyring directory. Defaults to $XDG_CONFIG_HOME/wardlet/keyring.
+    /// Keyring directory. Defaults to $XDG_CONFIG_HOME/wardlet, or ~/.config/wardlet.
     #[arg(long, global = true)]
     dir: Option<PathBuf>,
 
@@ -346,7 +350,8 @@ fn ensure_visit(dir: &std::path::Path, visit: &mut Option<Visit>) -> Result<(), 
     if visit.is_some() {
         return Ok(());
     }
-    println!("Unlock the keyring.");
+    println!("Changing keys.");
+    println!("Unlock your keyring to add or remove a key.");
     let master = unlock_for_visit(dir)?;
     if !keyring::is_latest_master(dir, &master)? {
         return Err(Error::Other(
@@ -449,9 +454,10 @@ fn unlock_for_visit(dir: &std::path::Path) -> Result<Master, Error> {
     println!("r) Recovery code");
     loop {
         match prompt_line(">")?.trim() {
-            "f" | "F" => return fido::unlock_keyring_with_hardware(dir),
+            "f" | "F" => return fido::unlock_keyring_with_hardware(dir, "add or remove a key"),
             "r" | "R" => {
                 debug::log("unlocking the visit with the recovery code");
+                eprintln!("Unlock your keyring with the recovery code to add or remove a key.");
                 let mut typed = prompt_recovery_code()?;
                 let master = keyring::unlock_with_recovery_code(dir, &typed);
                 typed.zeroize();
@@ -544,6 +550,8 @@ fn add_user(dir: &std::path::Path, master: &Master) -> Result<(), Error> {
 fn recover(dir: Option<PathBuf>) -> Result<(), Error> {
     let dir = keyring_dir(dir)?;
     print_banner();
+    println!("Checking the recovery code.");
+    println!("Unlock your keyring with the recovery code.");
     debug::log("unlocking with the recovery code");
     let mut typed = prompt_recovery_code()?;
     let master = keyring::unlock_with_recovery_code(&dir, &typed);
@@ -682,19 +690,22 @@ fn encrypt(
         stamp: Some(stamp),
         keyring_dir: Some(&dir),
     };
+    print_path_action("Encrypting", paths);
     ops::preflight_encrypt(&request)?;
-    let master = unlock_existing(&dir)?;
+    let master = unlock_existing(&dir, "encrypt")?;
     if !keyring::is_latest_master(&dir, &master)? {
         return Err(Error::Other(
             "This key opens an older version of this keyring. Import the newer keyring before encrypting.".into(),
         ));
     }
     let actions = ops::encrypt_paths(&master, &request)?;
-    report_actions(&actions, "encrypted");
+    report_actions(&actions, "Encrypted");
     record_locked(&dir, &master, version, &actions);
     if remove_source {
         ops::delete_sources(&actions)?;
-        print_deleted(&actions);
+        print_removed(&actions);
+    } else if keep {
+        print_kept_originals(&actions);
     }
     Ok(())
 }
@@ -705,7 +716,8 @@ fn index_cmd(dir: Option<PathBuf>, prune: bool) -> Result<(), Error> {
     if !dir.join("config.toml").is_file() {
         return Err(Error::KeyringNotFound);
     }
-    let master = unlock_existing(&dir)?;
+    print_path_action("Listing locked files", &[]);
+    let master = unlock_existing(&dir, "list locked files")?;
     let entries = if prune {
         let (kept, removed) = keyring::prune_index(&dir, &master)?;
         if removed > 0 {
@@ -765,12 +777,14 @@ fn decrypt(
         force,
         suffix: &suffix,
     };
+    print_path_action("Decrypting", paths);
     ops::preflight_decrypt(&request)?;
-    let master = unlock_existing(&dir)?;
+    let master = unlock_existing(&dir, "decrypt")?;
     let stamp = keyring_stamp(&dir)?;
     let chain = keyring::masters_covering(&dir, master)?;
     let actions = ops::decrypt_keyring(&chain, &stamp.keyring_id, stamp.version, &request)?;
-    report_actions(&actions, "decrypted");
+    report_actions(&actions, "Decrypted");
+    print_encrypted_copies_kept(&actions);
     Ok(())
 }
 
@@ -805,7 +819,8 @@ fn edit(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
     }
 
     let before = file_fingerprint(&ciphertext);
-    let master = unlock_latest(&dir)?;
+    print_path_action("Editing", std::slice::from_ref(&ciphertext));
+    let master = unlock_latest(&dir, "edit")?;
     let chain = keyring::masters_covering(&dir, master)?;
     let work = editor_work_dir(&ciphertext)?;
     let plain = work.join(&plain_name);
@@ -868,7 +883,8 @@ fn new_file(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
         )));
     }
 
-    let master = unlock_latest(&dir)?;
+    print_path_action("Creating", std::slice::from_ref(&ciphertext));
+    let master = unlock_latest(&dir, "create a locked file")?;
     let work = editor_work_dir(&ciphertext)?;
     let plain = work.join(&plain_name);
     if let Err(err) = create_private_empty_file(&plain) {
@@ -892,8 +908,8 @@ fn new_file(dir: Option<PathBuf>, file: &Path) -> Result<(), Error> {
     )
 }
 
-fn unlock_latest(dir: &Path) -> Result<Master, Error> {
-    let master = unlock_existing(dir)?;
+fn unlock_latest(dir: &Path, action: &str) -> Result<Master, Error> {
+    let master = unlock_existing(dir, action)?;
     if !keyring::is_latest_master(dir, &master)? {
         return Err(Error::Other(
             "This key opens an older version of this keyring. Import the newer keyring before encrypting.".into(),
@@ -1023,7 +1039,7 @@ fn resolve_edit_ciphertext(file: &Path, suffix: &str) -> Result<PathBuf, Error> 
             return Ok(age);
         }
         return Err(Error::Other(format!(
-            "{} is not a locked Wardlet file. Pass the .age file, or a name that has one beside it.",
+            "{} is not a locked Wardlet file. Pass the .wardlet file, or a name that has one beside it.",
             file.display()
         )));
     }
@@ -1160,56 +1176,97 @@ fn wrote_sources(actions: &[FileAction]) -> Vec<&std::path::Path> {
         .collect()
 }
 
-fn print_deleted(actions: &[FileAction]) {
+fn print_removed(actions: &[FileAction]) {
     let sources = wrote_sources(actions);
     if sources.is_empty() {
         return;
     }
     if sources.len() == 1 {
-        println!("Deleted the original file {}.", sources[0].display());
+        println!(
+            "Removed the original {} (not securely wiped)",
+            sources[0].display()
+        );
         return;
     }
-    println!("Deleted the original files.");
+    println!("Removed the original files (not securely wiped).");
     for source in sources {
         println!("{}", source.display());
     }
 }
 
+fn print_kept_originals(actions: &[FileAction]) {
+    for source in wrote_sources(actions) {
+        println!("The original is still at {}", source.display());
+    }
+}
+
+fn print_encrypted_copies_kept(actions: &[FileAction]) {
+    let sources = wrote_sources(actions);
+    if sources.len() == 1 {
+        println!("The encrypted copy is still at {}", sources[0].display());
+        return;
+    }
+    for source in sources {
+        println!("The encrypted copy is still at {}", source.display());
+    }
+}
+
+fn print_path_action(verb: &str, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        eprintln!("{verb}");
+        return;
+    }
+    if paths.len() == 1 {
+        let path = &paths[0];
+        if let Some(size) = path_size_label(path) {
+            eprintln!("{verb} {} ({size})", path.display());
+        } else {
+            eprintln!("{verb} {}", path.display());
+        }
+        return;
+    }
+    eprintln!("{verb} {} files", paths.len());
+}
+
+fn path_size_label(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    ops::large_file_size_label(meta.len())
+}
+
 fn file_suffix(dir: &std::path::Path) -> String {
     let Ok(text) = std::fs::read_to_string(dir.join("config.toml")) else {
-        return ".age".into();
+        return ops::DEFAULT_SUFFIX.into();
     };
     keyring::load_config(&text)
         .map(|config| config.settings.encryption_output_suffix)
-        .unwrap_or_else(|_| ".age".into())
+        .unwrap_or_else(|_| ops::DEFAULT_SUFFIX.into())
 }
 
 fn report_actions(actions: &[FileAction], verb: &str) {
     for action in actions {
         match action {
-            FileAction::Wrote {
-                source,
-                destination,
-                ..
-            } => {
-                println!("{verb} {} -> {}", source.display(), destination.display());
+            FileAction::Wrote { destination, .. } => {
+                println!("{verb} -> {}", destination.display());
             }
             FileAction::Skipped { source } => {
                 println!("skipped {}", source.display());
             }
             FileAction::ToStdout { source } => {
-                eprintln!("{verb} {} -> stdout", source.display());
+                eprintln!("{verb} -> stdout ({})", source.display());
             }
         }
     }
 }
 
-fn unlock_existing(dir: &std::path::Path) -> Result<Master, Error> {
+fn unlock_existing(dir: &std::path::Path, action: &str) -> Result<Master, Error> {
     if !keyring::has_hardware_member(dir)? {
         return Err(Error::Other("keyring has no FIDO2 key".into()));
     }
     debug::log("unlocking with a FIDO2 key");
-    fido::unlock_keyring_with_hardware(dir)
+    fido::unlock_keyring_with_hardware(dir, action)
 }
 
 fn status(dir: Option<PathBuf>, json: bool) -> Result<(), Error> {
@@ -1322,7 +1379,15 @@ fn command_name(command: &Command) -> &'static str {
 fn keyring_dir(dir: Option<PathBuf>) -> Result<PathBuf, Error> {
     match dir {
         Some(dir) => Ok(dir),
-        None => default_dir(),
+        None => {
+            let dir = default_dir()?;
+            if !dir.join("config.toml").is_file()
+                && let Some(hint) = keyring::legacy_keyring_hint(&dir)
+            {
+                eprintln!("{hint}");
+            }
+            Ok(dir)
+        }
     }
 }
 
@@ -1340,7 +1405,7 @@ fn print_authorized_keys(members: &[MemberInfo]) {
 
 fn print_banner() {
     println!(
-        "Wardlet {}\nYour key is the lock.\n",
+        "Wardlet {}\nPost-quantum file encryption unlocked by your FIDO2 hardware key.\n",
         env!("CARGO_PKG_VERSION")
     );
 }

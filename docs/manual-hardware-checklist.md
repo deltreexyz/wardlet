@@ -2,7 +2,9 @@
 
 The FIDO2 layer has no mock authenticator, so these steps are a release gate.
 Run them on real hardware before tagging a release: a YubiKey 5 and a
-Trezor Safe 3. Use a throwaway `--dir` for each run.
+Trezor Safe 3. Use a throwaway `--dir` for each run. The default keyring
+directory is `$XDG_CONFIG_HOME/wardlet`, or `~/.config/wardlet` when that
+variable is unset.
 
 CI can compile the Linux HID stack, but it cannot plug in a key. After the
 hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
@@ -22,7 +24,7 @@ hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
 2. Confirm the saved code when asked (default is No; you must answer `y`).
 3. Add the second key when offered, with a different label.
 4. `wardlet --dir /tmp/check-a enc <file>`: each key in turn (unplug the other)
-   can run `wardlet --dir /tmp/check-a dec <file>.age`.
+   can run `wardlet --dir /tmp/check-a dec <file>.wardlet`.
 5. Remove one key's wrapper file (`keys/<id>.mask`) copy aside, corrupt the
    other copy in a scratch keyring, and confirm unlock still works with the
    remaining good key.
@@ -57,12 +59,12 @@ hidapi backend change to `linux-native-basic-udev`, confirm on a real machine:
 
 ## Editor round trip
 
-1. With `EDITOR` set to a terminal editor, `wardlet edit notes.txt.age`
+1. With `EDITOR` set to a terminal editor, `wardlet edit notes.txt.wardlet`
    shows the plaintext, and quitting re-encrypts it in place.
 2. Open the same file, change the ciphertext from another shell while the
    editor is open, quit: Wardlet refuses to replace it and names the
    plaintext left behind.
-3. `wardlet new fresh.txt` creates `fresh.txt.age` after the editor quits,
+3. `wardlet new fresh.txt` creates `fresh.txt.wardlet` after the editor quits,
    and a failing editor leaves the plaintext with its path printed.
 
 ## Sign-off

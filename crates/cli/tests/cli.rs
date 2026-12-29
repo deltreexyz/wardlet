@@ -104,17 +104,44 @@ fn help_lists_phase0_commands() {
         "help missing enc example"
     );
     assert!(
-        stdout.contains("wardlet dec README.md.age"),
+        stdout.contains("wardlet dec README.md.wardlet"),
         "help missing dec example"
     );
     assert!(
-        stdout.contains("wardlet edit notes.txt.age"),
+        stdout.contains("wardlet edit notes.txt.wardlet"),
         "help missing edit example"
     );
     assert!(
         stdout.contains("wardlet new notes.txt"),
         "help missing new example"
     );
+    assert!(
+        stdout.contains("Post-quantum file encryption unlocked by your FIDO2 hardware key"),
+        "help missing post-quantum tagline"
+    );
+    assert!(
+        stdout.contains("ML-KEM-768 + X25519"),
+        "help missing hybrid post-quantum algorithms"
+    );
+    assert!(
+        !stdout.to_lowercase().contains("quantum-proof"),
+        "help overclaims quantum-proof"
+    );
+}
+
+#[test]
+fn no_args_prints_the_same_post_quantum_help() {
+    let output = wardlet(&[]);
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let text = format!("{stdout}{stderr}");
+    assert!(
+        text.contains("Post-quantum file encryption unlocked by your FIDO2 hardware key"),
+        "{text}"
+    );
+    assert!(text.contains("ML-KEM-768 + X25519"), "{text}");
+    assert!(!text.to_lowercase().contains("quantum-proof"), "{text}");
 }
 
 #[test]
@@ -224,7 +251,7 @@ fn edit_accepts_a_file_stamped_with_the_config_keyring_id() {
             remove_source: false,
             stdout: false,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
             stamp: Some(wardlet_core::ops::FileStamp {
                 keyring_id: config.keyring_id.clone(),
                 version: 1,
@@ -235,7 +262,7 @@ fn edit_accepts_a_file_stamped_with_the_config_keyring_id() {
     .unwrap();
     std::fs::remove_file(&source).unwrap();
 
-    let locked = source.with_extension("txt.age");
+    let locked = source.with_extension("txt.wardlet");
     let output = wardlet(&[
         "--dir",
         keyring.to_str().unwrap(),
@@ -276,7 +303,7 @@ fn edit_refuses_a_file_stamped_with_the_directory_name() {
             remove_source: false,
             stdout: false,
             force: false,
-            suffix: ".age",
+            suffix: ".wardlet",
             stamp: Some(wardlet_core::ops::FileStamp {
                 keyring_id: "custom-dir-name".into(),
                 version: 1,
@@ -287,7 +314,7 @@ fn edit_refuses_a_file_stamped_with_the_directory_name() {
     .unwrap();
     std::fs::remove_file(&source).unwrap();
 
-    let locked = source.with_extension("txt.age");
+    let locked = source.with_extension("txt.wardlet");
     let output = wardlet(&[
         "--dir",
         keyring.to_str().unwrap(),
@@ -311,7 +338,7 @@ fn edit_refuses_a_foreign_age_file_before_any_unlock() {
     let dir = TempDir::new("edit-foreign");
     let keyring = dir.0.join("keyring");
     seed_keyring(&keyring);
-    let foreign = dir.0.join("foreign.txt.age");
+    let foreign = dir.0.join("foreign.txt.wardlet");
     std::fs::write(&foreign, b"age-encryption.org/v1\n-> X25519 abc\n").unwrap();
     let output = wardlet(&[
         "--dir",
@@ -367,4 +394,87 @@ fn enc_without_a_keyring_exits_10() {
     assert_eq!(output.status.code(), Some(10));
     assert_eq!(std::fs::read(&file).unwrap(), b"secret");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn enc_and_dec_name_the_action_before_unlock() {
+    let dir = TempDir::new("action-header");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let plain = dir.0.join("note.txt");
+    std::fs::write(&plain, b"secret").unwrap();
+
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "enc",
+        plain.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Encrypting "), "{stderr}");
+    assert!(
+        stderr.contains("Unlock your keyring with a FIDO2 key to encrypt."),
+        "{stderr}"
+    );
+    assert!(plain.is_file(), "original must stay when unlock fails");
+
+    std::fs::remove_file(&plain).unwrap();
+    let locked = dir.0.join("note.txt.wardlet");
+    std::fs::write(&locked, b"age-encryption.org/v1\n").unwrap();
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "dec",
+        locked.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Decrypting "), "{stderr}");
+    assert!(
+        stderr.contains("Unlock your keyring with a FIDO2 key to decrypt."),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn dec_refuses_a_legacy_age_name() {
+    let dir = TempDir::new("legacy-age");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let legacy = dir.0.join("note.txt.age");
+    std::fs::write(&legacy, b"age-encryption.org/v1\n").unwrap();
+    let output = wardlet(&[
+        "--dir",
+        keyring.to_str().unwrap(),
+        "dec",
+        legacy.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(combined.contains(".wardlet"), "{combined}");
+    assert!(
+        !combined.contains("Unlock your keyring"),
+        "legacy name should fail before unlock: {combined}"
+    );
+}
+
+#[test]
+fn new_keyring_config_uses_the_wardlet_suffix() {
+    let dir = TempDir::new("suffix");
+    let keyring = dir.0.join("keyring");
+    seed_keyring(&keyring);
+    let text = std::fs::read_to_string(keyring.join("config.toml")).unwrap();
+    assert!(
+        text.contains("encryption_output_suffix = \".wardlet\""),
+        "{text}"
+    );
+    assert!(
+        !text.contains("encryption_output_suffix = \".age\""),
+        "{text}"
+    );
 }

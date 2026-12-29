@@ -39,18 +39,87 @@ pub struct CreatedKeyring {
 }
 
 pub fn default_dir() -> Result<PathBuf, Error> {
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
-        && !xdg.is_empty()
+    default_dir_from(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("APPDATA").as_deref(),
+    )
+}
+
+/// `$XDG_CONFIG_HOME/wardlet`, or the platform config directory plus `wardlet`.
+/// The previous default ended in `wardlet/keyring`. `~/.wardlet` is not used.
+pub fn default_dir_from(
+    xdg_config_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    appdata: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, Error> {
+    Ok(config_root(xdg_config_home, home, appdata)?.join("wardlet"))
+}
+
+fn config_root(
+    xdg_config_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    appdata: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, Error> {
+    #[cfg(windows)]
     {
-        return Ok(PathBuf::from(xdg).join("wardlet").join("keyring"));
+        let _ = xdg_config_home;
+        if let Some(appdata) = appdata.filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(appdata));
+        }
+        let home = home
+            .filter(|home| !home.is_empty())
+            .ok_or_else(|| Error::Other("APPDATA is not set".into()))?;
+        return Ok(PathBuf::from(home).join("AppData").join("Roaming"));
     }
-    let home = std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .ok_or_else(|| Error::Other("HOME is not set".into()))?;
-    Ok(PathBuf::from(home)
-        .join(".config")
-        .join("wardlet")
-        .join("keyring"))
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (xdg_config_home, appdata);
+        let home = home
+            .filter(|home| !home.is_empty())
+            .ok_or_else(|| Error::Other("HOME is not set".into()))?;
+        return Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support"));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = appdata;
+        if let Some(xdg) = xdg_config_home.filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(xdg));
+        }
+        let home = home
+            .filter(|home| !home.is_empty())
+            .ok_or_else(|| Error::Other("HOME is not set".into()))?;
+        Ok(PathBuf::from(home).join(".config"))
+    }
+}
+
+/// One-line hint when the new default is empty and an older keyring directory is still present.
+pub fn legacy_keyring_hint(new_dir: &Path) -> Option<String> {
+    if new_dir.join("config.toml").is_file() {
+        return None;
+    }
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+    let home = PathBuf::from(home);
+    let mut candidates = vec![home.join(".wardlet")];
+    if let Ok(previous) = previous_default_dir() {
+        candidates.push(previous);
+    }
+    for old in candidates {
+        if old.join("config.toml").is_file() {
+            return Some(format!(
+                "Found a keyring at {}. Move it to {}.",
+                old.display(),
+                new_dir.display()
+            ));
+        }
+    }
+    None
+}
+
+fn previous_default_dir() -> Result<PathBuf, Error> {
+    Ok(default_dir()?.join("keyring"))
 }
 
 pub fn init_hardware_keyring(
@@ -172,10 +241,11 @@ pub(crate) fn sync_dir(path: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
     use rand::RngCore;
 
-    use super::init_hardware_keyring;
+    use super::{default_dir_from, init_hardware_keyring};
     use crate::Error;
     use crate::keyring::members::HardwareMemberParams;
 
@@ -219,5 +289,32 @@ mod tests {
             init_hardware_keyring(&dir.0, "card", &hmac, &params).unwrap_err(),
             Error::KeyringExists
         ));
+    }
+
+    #[test]
+    fn default_dir_is_the_platform_config_wardlet_directory() {
+        let dir = default_dir_from(
+            Some(std::ffi::OsStr::new("/tmp/xdg-config")),
+            Some(std::ffi::OsStr::new("/tmp/home")),
+            Some(std::ffi::OsStr::new("/tmp/appdata")),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        assert_eq!(dir, PathBuf::from("/tmp/appdata").join("wardlet"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            dir,
+            PathBuf::from("/tmp/home")
+                .join("Library")
+                .join("Application Support")
+                .join("wardlet")
+        );
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert_eq!(dir, PathBuf::from("/tmp/xdg-config").join("wardlet"));
+        assert!(!dir.ends_with("keyring"));
+        assert_ne!(
+            dir.file_name().and_then(|name| name.to_str()),
+            Some(".wardlet")
+        );
     }
 }

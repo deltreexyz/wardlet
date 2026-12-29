@@ -10,7 +10,11 @@ chance to fix it. We will reply within a few days.
 ## Threat model, in one paragraph
 
 Wardlet encrypts files with age using hybrid ML-KEM-768 + X25519 recipients
-(`age1pq…`). The master identity is never written to disk in the clear; each
+(`age1pq…`). Locked user files end with `.wardlet`. A `.wardlet` file is a
+standard age-format file that needs your Wardlet keyring and hardware key (or
+recovery code) to open. The keyring directory defaults to
+`$XDG_CONFIG_HOME/wardlet` (`~/.config/wardlet` when that variable is unset).
+The master identity is never written to disk in the clear; each
 hardware key holds one wrapped copy, derived from the key's FIDO2 hmac-secret,
 so a copied disk without a hardware key cannot open the files. The recovery
 code is a separate scrypt wrapper: a high-entropy secret shown once at setup,
